@@ -523,6 +523,7 @@ void frameOption(int choice) {
     else resizeBar();
     schedulePortrait();
 }
+#include "updates.hpp"
 void menu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, 10, L"桌面便签与待办\tAlt+M");
@@ -569,16 +570,18 @@ void menu() {
     AppendMenuW(art, MF_POPUP, (UINT_PTR)hd, L"高清画廊 · 固定一张");
     AppendMenuW(art, MF_POPUP, (UINT_PTR)classics, L"经典头像 · 固定一张");
     AppendMenuW(m, MF_POPUP, (UINT_PTR)art, L"轮播与头像");
-    AppendMenuW(m, MF_STRING | (cfg.motion ? MF_CHECKED : 0), 8, L"光环与对话动效");
+    AppendMenuW(m, MF_STRING | (cfg.motion ? MF_CHECKED : 0), 8, L"窗口、光环与对话动效");
     AppendMenuW(m, MF_STRING, 5, barWanted ? L"隐藏悬浮窗" : L"显示悬浮窗");
     AppendMenuW(m, MF_STRING, 6, L"移回屏幕右下方");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    updates::append(m);
     AppendMenuW(m, MF_STRING, 4, L"退出零语");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(mainWin);
     int choice = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, mainWin, nullptr);
     DestroyMenu(m);
+    if (updates::handle(choice)) return;
     if (choice >= memo::Focus && choice <= memo::OpenBackups) { memo::toolCommand(choice); return; }
     if (choice == 10) memo::showBoard();
     if (choice == 11) memo::quickNote();
@@ -653,6 +656,8 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     switch (m) {
+    case updates::finished:
+        updates::complete();return 0;
     case album::ready:
         album::accept(w, l);
         return 0;
@@ -915,6 +920,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
         UnhookWindowsHookEx(hook);
         return 0;
     }
+    if (args == L"--testupdate" || args==L"--testupdate-page") return updates::probe(args==L"--testupdate-page");
+#ifdef REISAID_INSTALLER_TEST
+    // Compile only for the isolated installer integration fixture.
+    if(args==L"--update-failed"){ofstream("rolled-back.txt")<<"OK";return 0;}
+    if(args.starts_with(L"--testinstall-")){
+        try {
+            ifstream f("fixture.zip",ios::binary);
+            string data(istreambuf_iterator<char>(f),{});
+            updates::Release r{"memo-v6.0.1",updates::checksum(data),6000001,data.size()};
+            if(args==L"--testinstall-bad") r.sha=string(64,'0');
+            auto staged=updates::prepare(r,data);
+            if(args==L"--testinstall-accept" && !staged.signal(L"install"))return 2;
+            staged.release(args==L"--testinstall-cancel");
+            return 0;
+        }catch(...){return 3;}
+    }
+#endif
     if (args == L"--testpreview") {
         preview();
         return 0;
@@ -929,6 +951,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     restarted = RegisterWindowMessageW(L"TaskbarCreated");
     registerTray();
     schedulePortrait();
+    if(memo::book.checkUpdates) updates::start(true);
     hook = SetWindowsHookExW(WH_MOUSE_LL, mouseEvent, GetModuleHandleW(nullptr), 0);
     W unavailable;
     for (int i = 0; i < 6; i++) {
@@ -943,6 +966,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     if (!hook)
         tip(L"自动划词监听不可用，请使用快捷键。");
     album::advance(true);
+    if (args == L"--update-failed") tip(L"更新未完成，已重新打开原版本。");
     if (args == L"--settings")
         editSettings();
     MSG msg{};

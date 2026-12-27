@@ -132,11 +132,13 @@ struct Glass {
         brush->SetTransform(Matrix3x2F::Scale(k, k) * Matrix3x2F::Translation(x + s * .06f, y + s * .06f));
         d->FillEllipse(Ellipse(Point2F(cx, cy), s * .44f, s * .44f), brush.Get());
     }
+    const wchar_t *family = L"Microsoft YaHei UI";
+    DWRITE_FONT_WEIGHT emphasis = DWRITE_FONT_WEIGHT_SEMI_BOLD;
     void text(const W &v, float x, float y, float w, float size, unsigned c, bool strong = false,
               bool center = false) {
         ComPtr<IDWriteTextFormat> f;
-        if (FAILED(fonts->CreateTextFormat(L"Microsoft YaHei UI", nullptr,
-                                           strong ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+        if (FAILED(fonts->CreateTextFormat(family, nullptr,
+                                           strong ? emphasis : DWRITE_FONT_WEIGHT_NORMAL,
                                            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size,
                                            L"zh-CN", &f)))
             return;

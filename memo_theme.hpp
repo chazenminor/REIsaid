@@ -2,7 +2,30 @@
 // The Memo surface is deliberately separate from the translation card palette.
 namespace memo::skin {
 constexpr unsigned white = 0xffffff, cobalt = 0x4764bd, pale = 0xe9effe, teal = 0x278378, rose = 0xc05167,
-                   border = 0xe0e7f2, frost = 0xf0f5fc;
+                   border = 0xcddff4, frost = 0xeaf4ff;
+bool available(const wchar_t *name) {
+    ComPtr<IDWriteFontCollection> collection;
+    UINT32 index{};
+    BOOL found{};
+    return SUCCEEDED(fonts->GetSystemFontCollection(&collection)) &&
+           SUCCEEDED(collection->FindFamilyName(name, &index, &found)) && found;
+}
+const wchar_t *bodyFont() {
+    static auto name = available(L"Noto Sans SC") ? L"Noto Sans SC" : L"Microsoft YaHei UI";
+    return name;
+}
+void typography(Glass &g) {
+    g.family = bodyFont();
+    g.emphasis = DWRITE_FONT_WEIGHT_MEDIUM;
+    g.d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+}
+void heading(Glass &g, const W &s) {
+    static auto name = available(L"Noto Serif SC") ? L"Noto Serif SC" : bodyFont();
+    g.family = name;
+    g.emphasis = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    g.text(s, 21, 31, 210, 25, ink, true);
+    typography(g);
+}
 void gradient(Glass &g, D2D1_RECT_F area, D2D1_POINT_2F a, D2D1_POINT_2F b,
               initializer_list<D2D1_GRADIENT_STOP> colors) {
     ComPtr<ID2D1GradientStopCollection> stops;
@@ -12,21 +35,22 @@ void gradient(Glass &g, D2D1_RECT_F area, D2D1_POINT_2F a, D2D1_POINT_2F b,
         g.d->FillRectangle(area, brush.Get());
 }
 // Use the bundled still illustration. No album rotation, cropping files or network access.
-void sky(Glass &g, const W &date = {}) {
+void sky(Glass &g, int span, const W &date = {}) {
     static auto winter = decodeResource(209);
     ComPtr<ID2D1Bitmap> bitmap;
-    auto r = RectF(0, 0, width, 166);
-    g.box(0, 0, width, 166, 0, 0xdce9fc);
+    auto r = RectF(0, 0, span, 166);
+    g.box(0, 0, span, 166, 0, 0xdce9fc);
     if (winter && SUCCEEDED(g.d->CreateBitmapFromWicBitmap(winter.Get(), nullptr, &bitmap))) {
         g.d->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_ALIASED);
-        g.d->DrawBitmap(bitmap.Get(), RectF(161, -41, 451, 249), .97f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        g.d->DrawBitmap(bitmap.Get(), RectF(span - 247, -41, span + 43, 249), .97f,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         g.d->PopAxisAlignedClip();
     }
-    gradient(g, r, Point2F(0, 0), Point2F(277, 0),
-             {{0, ColorF(0xe5edfe)},
-              {.6f, ColorF(0xe1efff)},
-              {.78f, ColorF(0xe1efff, .89f)},
-              {1, ColorF(0xe1efff, 0.f)}});
+    gradient(g, r, Point2F(0, 0), Point2F(span - 131, 0),
+             {{0, ColorF(0xcfe6ff)},
+              {.6f, ColorF(0xd6ebff)},
+              {.78f, ColorF(0xd6ebff, .89f)},
+              {1, ColorF(0xd6ebff, 0.f)}});
     gradient(g, r, Point2F(0, 98), Point2F(0, 148),
              {{0, ColorF(background, 0.f)}, {.52f, ColorF(background, .37f)}, {1, ColorF(background)}});
     for (int i = 0; i < 3; ++i) {
@@ -57,6 +81,9 @@ void icon(Glass &g, int id, float x, float y, unsigned c) {
                                   g.pen.Get(), 1.45f);
     };
     switch (id) {
+    case Fold:
+        line(-6, 2, 6, 2);
+        break;
     case Hide:
         line(-5, -5, 5, 5);
         line(-5, 5, 5, -5);
@@ -75,8 +102,8 @@ void icon(Glass &g, int id, float x, float y, unsigned c) {
     case Toggle:
     case Finish:
     case Submit:
-        line(-6, 0, -1, 5);
-        line(-1, 5, 6, -5);
+        g.stroke(x - 5, y, x - 1.5f, y + 3.5f, c, 1.95f);
+        g.stroke(x - 1.5f, y + 3.5f, x + 5.5f, y - 4, c, 1.95f);
         break;
     case Note:
         box(-5, -7, 11, 14);
@@ -220,7 +247,7 @@ void button(Glass &g, const DRAWITEMSTRUCT &d, float w, float h) {
     int id = d.CtlID;
     bool off = d.itemState & ODS_DISABLED, hot = hover == d.hwndItem && !off,
          pressed = d.itemState & ODS_SELECTED;
-    bool top = id == Pin || id == Hide || id == Timeline || id == Talk || id == Mode;
+    bool top = id == Fold || id == Pin || id == Hide || id == Timeline || id == Talk || id == Mode;
     bool blueButton = id == Submit || id == Finish || id == Add || id == ExportDay || (id == Pin && book.top);
     bool destructive = id == Remove || (id == Hide && hot);
     bool bare = id == Agenda || id == Quick;
@@ -241,15 +268,31 @@ void button(Glass &g, const DRAWITEMSTRUCT &d, float w, float h) {
     if (off)
         fill = 0xe8eef7;
     g.d->Clear(ColorF(id == Quick ? white : id == Agenda ? frost : background));
+    if (id == Alarm || id == Choices) {
+        g.d->Clear(ColorF(id == Alarm ? white : frost));
+        bool focus = (d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT);
+        if (id == Alarm) {
+            unsigned fill = alarmOn ? (hot ? 0x3859af : cobalt) : (hot ? 0x91aaca : 0xafc4dc);
+            g.box(3, h / 2 - 10, 36, 20, 10, fill, 1, focus ? ink : 0);
+            g.dot(alarmOn ? 29 : 13, h / 2, 7, 7, white);
+        } else {
+            if (hot || focus)
+                g.box(1, 1, w - 2, h - 2, 7, 0xd5e7ff);
+            float x = w / 2, y = h / 2;
+            g.stroke(x - 4, y - 2, x, y + 2, off ? muted : cobalt, 1.7f);
+            g.stroke(x, y + 2, x + 4, y - 2, off ? muted : cobalt, 1.7f);
+        }
+        return;
+    }
     if (top) {
         POINT p{};
         MapWindowPoints(d.hwndItem, GetParent(d.hwndItem), &p, 1);
         float k = 96.f / GetDpiForWindow(d.hwndItem);
         g.d->SetTransform(Matrix3x2F::Translation(-p.x * k, -p.y * k));
-        sky(g);
+        sky(g, expanded(GetParent(d.hwndItem)).w);
         g.d->SetTransform(Matrix3x2F::Identity());
     }
-    bool round = id == Pin || id == Hide;
+    bool round = id == Fold || id == Pin || id == Hide;
     float radius = round ? h / 2 - 1 : top ? 14 : 10;
     unsigned edge = (d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT) ? 0x93ade5 : 0;
     if (!bare || hot)
@@ -271,6 +314,6 @@ void button(Glass &g, const DRAWITEMSTRUCT &d, float w, float h) {
         id = Repeat;
     if (symbol)
         icon(g, id, (w - label.size() * size - 22) / 2 + 7, h / 2, fg);
-    g.text(label, symbol ? 19 : 0, (h - size * 1.4f) / 2, w - (symbol ? 19 : 0), size, fg, true, true);
+    g.text(label, symbol ? 19 : 0, (h - size * 1.48f) / 2, w - (symbol ? 19 : 0), size, fg, true, true);
 }
 } // namespace memo::skin

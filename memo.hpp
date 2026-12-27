@@ -33,10 +33,13 @@ enum Id {
     Archive,
     Query,
     Month,
-    Repeat
+    Repeat,
+    Fold,
+    Alarm,
+    Choices
 };
-constexpr int width = 408, boardHeight = 600, composeHeight = 374, alertHeight = 234;
-constexpr unsigned background = 0xf3f6fc, ink = 0x203050, muted = 0x637393;
+constexpr int width = 408, alertHeight = 234;
+constexpr unsigned background = 0xe2f0ff, ink = 0x203956, muted = 0x526d8b;
 constexpr UINT_PTR saveTimer = 1, clockTimer = 2;
 HWND board{}, editor{}, alert{};
 Book book;
@@ -70,7 +73,8 @@ bool owns(HWND h) {
     return root && (root == board || root == editor || root == alert || root == bubble);
 }
 HWND item(int id) {
-    return GetDlgItem(id == Repeat     ? editor
+    return GetDlgItem(id == Fold       ? board
+                      : id >= Repeat   ? editor
                       : id >= Timeline ? board
                       : id >= Later    ? alert
                       : id >= Input    ? editor
@@ -88,96 +92,15 @@ int selection() {
 int pendingCount() {
     return int(count_if(book.tasks.begin(), book.tasks.end(), [](const Task &t) { return !t.done; }));
 }
-int height(HWND h) {
-    return h == board ? boardHeight : h == editor ? composeHeight : alertHeight;
-}
 int scale(HWND h, int v) {
     return MulDiv(v, GetDpiForWindow(h), 96);
 }
 
+bool alarmOn = true;
+void changed();
 } // namespace memo
-#include "memo_theme.hpp"
+#include "memo_layout.hpp"
 namespace memo {
-void layout(HWND h) {
-    int slot = h == board ? 0 : h == editor ? 1 : 2;
-    HFONT old = typeface[slot];
-    auto font = typeface[slot] =
-        CreateFontW(-scale(h, h == alert ? 17 : 15), 0, 0, 0, h == alert ? 600 : 400, 0, 0, 0,
-                    DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
-    auto move = [&](int id, int x, int y, int w, int b) {
-        auto c = GetDlgItem(h, id);
-        SendMessageW(c, WM_SETFONT, WPARAM(font), FALSE);
-        MoveWindow(c, scale(h, x), scale(h, y), scale(h, w), scale(h, b), TRUE);
-    };
-    if (h == board) {
-        move(Timeline, 20, 101, 94, 32);
-        move(Talk, 120, 101, 94, 32);
-        move(PreviousDay, 18, 148, 96, 34);
-        move(NextDay, 294, 148, 96, 34);
-        move(Entries, 26, 201, 356, 200);
-        SendMessageW(item(Entries), LB_SETITEMHEIGHT, 0, scale(h, 50));
-        move(Body, 34, reviewing ? 207 : 436, 340, reviewing ? 313 : 84);
-        move(Archive, 134, 544, 98, 40);
-        move(Query, 174, 155, 202, 23);
-        move(Month, 20, 152, 126, 210);
-        move(Today, 18, 544, 108, 40);
-        move(ExportDay, 240, 544, 150, 40);
-        move(Pin, 324, 12, 32, 32);
-        move(Hide, 362, 12, 32, 32);
-        move(Agenda, 247, 345, 133, 34);
-        move(Note, 34, 192, 340, 84);
-        move(Quick, 300, 151, 77, 32);
-        move(Add, 290, 300, 100, 35);
-        move(List, 26, 382, 356, 144);
-        SendMessageW(item(List), LB_SETITEMHEIGHT, 0, scale(h, 48));
-        move(Toggle, 18, 544, 146, 40);
-        move(Edit, 172, 544, 105, 40);
-        move(Remove, 285, 544, 105, 40);
-    } else if (h == editor) {
-        move(Mode, 20, 101, 112, 32);
-        move(Hide, 362, 12, 32, 32);
-        move(Input, 34, 160, 340, taskMode ? 52 : 108);
-        move(Date, 103, 233, 271, 28);
-        move(Repeat, 103, 273, 271, 185);
-        move(Submit, 245, 318, 145, 40);
-    } else {
-        move(Later, 17, 181, 120, 38);
-        move(ViewTask, 142, 181, 62, 38);
-        move(Ack, 209, 181, 85, 38);
-        move(Finish, 299, 181, 92, 38);
-    }
-    if (old)
-        DeleteObject(old);
-    SetWindowRgn(
-        h, CreateRoundRectRgn(0, 0, scale(h, width) + 1, scale(h, height(h)) + 1, scale(h, 36), scale(h, 36)),
-        TRUE);
-    InvalidateRect(h, nullptr, FALSE);
-}
-void position(HWND h, POINT p, bool center = false) {
-    MONITORINFO mi{};
-    mi.cbSize = sizeof mi;
-    GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi);
-    auto a = mi.rcWork;
-    int w = scale(h, width), b = scale(h, height(h));
-    if (center)
-        p = {(a.left + a.right - w) / 2, (a.top + a.bottom - b) / 2};
-    if (h == alert || p.x == CW_USEDEFAULT)
-        p = {a.right - w - scale(h, 20), h == alert ? a.bottom - b - scale(h, 20) : a.top + scale(h, 32)};
-    if (h == alert && IsWindowVisible(bar)) {
-        RECT ball{}, overlap{}, popup{p.x, p.y, p.x + w, p.y + b};
-        GetWindowRect(bar, &ball);
-        int gap = scale(h, 12);
-        if (IntersectRect(&overlap, &popup, &ball)) {
-            if (ball.top - gap - b >= a.top)
-                p.y = ball.top - gap - b;
-            else if (ball.left - gap - w >= a.left)
-                p.x = ball.left - gap - w;
-        }
-    }
-    SetWindowPos(h, h != board || book.top ? HWND_TOPMOST : HWND_NOTOPMOST,
-                 clamp(p.x, a.left, max(a.left, a.right - w)), clamp(p.y, a.top, max(a.top, a.bottom - b)), w,
-                 b, SWP_NOACTIVATE);
-}
 void syncBrief(time_t now) {
     brief = summarize(book, now);
     W label = L"今日 " + to_wstring(brief.today.size());
@@ -299,10 +222,8 @@ void loadDay(W day) {
 }
 void setPage(bool history) {
     historyOpen = history;
-    if (reviewing) {
-        reviewing = false;
-        layout(board);
-    }
+    reviewing = false;
+    layout(board);
     searching = false;
     ShowWindow(item(Month), SW_HIDE);
     ShowWindow(item(Query), SW_HIDE);
@@ -316,6 +237,7 @@ void setPage(bool history) {
     InvalidateRect(board, nullptr, FALSE);
 }
 void showBoard(bool history = false) {
+    fold(board, false);
     if (!history)
         welcome(time(nullptr));
     setPage(history);
@@ -484,13 +406,20 @@ void updateTasks(int index) {
 } // namespace memo
 #include "memo_extras.hpp"
 namespace memo {
+void syncAlarm() {
+    ShowWindow(item(Date), taskMode && alarmOn ? SW_SHOWNA : SW_HIDE);
+    for (auto id : {Repeat, Choices})
+        ShowWindow(item(id), taskMode && alarmOn ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(item(Alarm), taskMode ? SW_SHOWNA : SW_HIDE);
+    SetWindowTextW(item(Alarm), alarmOn ? L"关闭提醒" : L"开启提醒");
+    InvalidateRect(editor, nullptr, FALSE);
+}
 void setMode(bool task) {
     if (taskMode != task) {
         taskMode = task;
         layout(editor);
     }
-    ShowWindow(item(Repeat), task ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(item(Date), task ? SW_SHOWNA : SW_HIDE);
+    syncAlarm();
     ShowWindow(item(Mode), editing >= 0 ? SW_HIDE : SW_SHOWNA);
     SetWindowTextW(item(Mode), task ? L"改为速记" : L"改为待办");
     SetWindowTextW(item(Submit), task ? L"保存待办" : L"追加到便签");
@@ -499,15 +428,15 @@ void setMode(bool task) {
 time_t chosenTime() {
     SYSTEMTIME d{};
     auto result = DateTime_GetSystemtime(item(Date), &d);
-    if (result == GDT_NONE)
+    if (!alarmOn || result == GDT_NONE)
         return 0;
     return result == GDT_VALID ? minute(d) : -1;
 }
 void setTime(time_t due) {
     auto d = localTime(due ? due : time(nullptr) + 1800);
     DateTime_SetSystemtime(item(Date), GDT_VALID, &d);
-    if (!due)
-        DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+    alarmOn = due != 0;
+    syncAlarm();
 }
 bool hasDraft() {
     if (!IsWindowVisible(editor))
@@ -516,6 +445,13 @@ bool hasDraft() {
            textOf(item(Input)) != (editing < 0 ? W{} : book.tasks[editing].title);
 }
 void compose(bool task, int index = -1, const Draft *restore = nullptr) {
+    if (compact(editor) && IsWindowVisible(editor) &&
+        (hasDraft() || book.recovery || (taskMode == task && editing == index))) {
+        fold(editor, false);
+        SetForegroundWindow(editor);
+        return;
+    }
+    fold(editor, false);
     if (!IsWindowVisible(editor) || (!hasDraft() && !book.recovery)) {
         editing = index;
         setTime(index < 0 ? time(nullptr) + 1800 : book.tasks[index].due);
@@ -564,6 +500,7 @@ bool checkpoint() {
 bool closeEditor() {
     if (!IsWindowVisible(editor))
         return true;
+    fold(editor, false);
     if (hasDraft() &&
         MessageBoxW(editor, L"放弃这次未保存的输入？", L"零语 Memo", MB_YESNO | MB_DEFBUTTON2) != IDYES)
         return false;
@@ -605,10 +542,10 @@ void submit() {
         text = trim(text);
         time_t due = chosenTime();
         bool same = i >= 0 && due && due / 60 == next.tasks[i].due / 60;
-        int repeat = parseRepeat(textOf(item(Repeat)));
+        int repeat = alarmOn ? parseRepeat(textOf(item(Repeat))) : 0;
         if (repeat < -1 || (repeat && !due)) {
-            MessageBoxW(editor, L"请勾选提醒时间。重复可选每天、每周、工作日，或直接输入 1–365 的天数。",
-                        L"零语 Memo", MB_ICONINFORMATION);
+            MessageBoxW(editor, L"重复可选每天、每周、工作日，或直接输入 1–365 的天数。", L"零语 Memo",
+                        MB_ICONINFORMATION);
             return;
         }
         if (repeat == -1 && due > 0 && (!same || next.tasks[i].repeat != -1) &&
@@ -617,8 +554,7 @@ void submit() {
             return;
         }
         if (due < 0 || (due && !same && due <= time(nullptr))) {
-            MessageBoxW(editor, L"请选择未来的提醒时间，或取消日期前的勾选。", L"零语 Memo",
-                        MB_ICONINFORMATION);
+            MessageBoxW(editor, L"请选择未来的提醒时间，或关闭提醒开关。", L"零语 Memo", MB_ICONINFORMATION);
             return;
         }
         bool creating = i < 0;
@@ -673,6 +609,7 @@ void changeTask(int id) {
     if (i < 0)
         return;
     if (i == editing && !reminder) {
+        fold(editor, false);
         SetForegroundWindow(editor);
         return;
     }
@@ -744,8 +681,27 @@ void paint(HWND h, HDC dc) {
     GetClientRect(h, &r);
     glassDC(dc, r, GetDpiForWindow(h), [&](Glass &g) {
         g.d->Clear(ColorF(background));
-        g.d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        skin::sky(g, h == alert && ringing >= 0 ? dayOf(book.tasks[ringing].due) : W{});
+        skin::typography(g);
+        Grid a(h);
+        int x = a.dx, y = a.dy, t = a.shift;
+        float phase = motion(h);
+        if (compact(h)) {
+            g.d->Clear(ColorF(0x94b7e3));
+            g.box(1, 1, 146, 36, 18, 0xf1f8ff);
+            g.box(6, 5, 28, 28, 14, skin::cobalt);
+            skin::icon(g, h == board ? Note : taskMode ? Toggle : Quick, 20, 19, skin::white);
+            W name = h == board ? (historyOpen ? L"记录" : L"便签") : taskMode ? L"待办" : L"速记";
+            g.text(name, 41, 8, 42, 14, ink, true);
+            W state = h == board ? (failed ? L"未保存" : to_wstring(pendingCount()) + L" 项")
+                                 : (hasDraft() ? L"草稿" : L"展开");
+            g.text(state, 77, 10, 43, 12, failed && h == board ? skin::rose : muted);
+            float cy = 17 + 3 * (1 - phase);
+            g.stroke(123, cy, 128, cy + 5, skin::cobalt, 1.7f);
+            g.stroke(128, cy + 5, 133, cy, skin::cobalt, 1.7f);
+            g.box(46, 33, 56 * phase, 2, 1, 0x9dbfec);
+            return;
+        }
+        skin::sky(g, a.w, h == alert && ringing >= 0 ? dayOf(book.tasks[ringing].due) : W{});
         W title = h == board     ? (reviewing     ? L"睡前回顾"
                                     : searching   ? L"记忆档案"
                                     : historyOpen ? L"每日记录"
@@ -754,7 +710,25 @@ void paint(HWND h, HDC dc) {
                   : editing >= 0 ? L"编辑待办"
                   : taskMode     ? L"新建待办"
                                  : L"悬浮速记";
-        g.text(title, 21, 33, 203, 24, ink, true);
+        skin::heading(g, title);
+        // Small snow flurry on open, restore and mode changes. No perpetual repaint loop.
+        if (phase < 1) {
+            if (h != alert)
+                g.dot(135 + 40 * phase, 22, 2.7f, 2.7f, skin::cobalt);
+        }
+        if (phase < 1)
+            for (int i = 0; i < 14; ++i) {
+                float px = a.w - 197 + (i * 47) % 180 + 6 * sinf(phase * 5 + i);
+                float py = 43 + (i * 31) % 65 + phase * 26;
+                float r = (1.3f + i % 3 * .5f) * sinf(phase * 3.14159f);
+                g.dot(px, py, r, r, skin::white);
+            }
+        if (h != alert) {
+            for (int i = 0; i < 3; ++i)
+                g.stroke(a.w - 21 + 4 * i, a.h - 7, a.w - 7, a.h - 21 + 4 * i, 0x8faed2, 1.3f);
+        }
+        if (h == board && !reviewing)
+            g.box(a.w / 2 - 20, a.split - 1.5f, 40, 3, 1.5f, 0x93b5df);
         W line = h == alert    ? alertLine
                  : h == editor ? rei::say(taskMode ? "task" : "quick", book.journal.size())
                                : voice(time(nullptr));
@@ -772,20 +746,22 @@ void paint(HWND h, HDC dc) {
         g.text(line, 22, 71, 228, 13, h == board && (failed || backupError) ? skin::rose : 0x435d81);
         if (h == board && historyOpen) {
             if (reviewing) {
-                g.text(L"今天  /  " + journalDay, 18, 151, 372, 17, ink, true, true);
-                skin::card(g, 18, 191, 372, 344);
+                g.text(L"今天  /  " + journalDay, 18, 151, 372 + x, 17, ink, true, true);
+                skin::card(g, 18, 191, 372 + x, 344 + y);
                 return;
             }
             if (!searching)
-                g.text(journalDay, 116, 152, 176, 17, ink, true, true);
+                g.text(journalDay, 116, 152, 176 + x, 17, ink, true, true);
             else
-                skin::card(g, 156, 148, 234, 36);
-            skin::card(g, 18, 191, 372, 220);
-            skin::card(g, 18, 421, 372, 114);
+                skin::card(g, 156, 148, 234 + x, 36);
+            skin::card(g, 18, 191, 372 + x, 220 + t);
+            skin::card(g, 18, 421 + t, 372 + x, 114 + y - t);
             int count = int(SendMessageW(item(Entries), LB_GETCOUNT, 0, 0));
             if (!count) {
-                g.text(searching ? L"没有匹配的记录" : L"当天没有记录", 18, 286, 372, 16, muted, true, true);
-                g.text(L"速记和待办会按时间保存在这里。", 18, 463, 372, 13, muted, false, true);
+                g.text(searching ? L"没有匹配的记录" : L"当天没有记录", 18, 286 + t / 2, 372 + x, 16, muted,
+                       true, true);
+                g.text(L"速记和待办会按时间保存在这里。", 18, 463 + (t + y) / 2, 372 + x, 13, muted, false,
+                       true);
             }
             g.text(to_wstring(count) + L" 条记录", 129, 108, 108, 13, muted, true);
             return;
@@ -796,37 +772,43 @@ void paint(HWND h, HDC dc) {
                 first = L"昨日  " + briefTitle(book.tasks[brief.yesterday.front()]);
             else if (!brief.today.empty())
                 first = briefTitle(book.tasks[brief.today.front()]);
-            skin::card(g, 18, 144, 372, 146);
+            skin::card(g, 18, 144, 372 + x, 146 + t);
             skin::icon(g, Note, 40, 167, skin::cobalt);
             g.text(L"随手记", 57, 156, 69, 15, ink, true);
             g.text(brief.day, 122, 159, 136, 12, muted);
-            g.stroke(34, 184.5f, 374, 184.5f, 0xedf1f7);
-            g.text(L"待办", 21, 305, 48, 17, ink, true);
-            g.box(67, 307, 33, 22, 10, skin::pale);
-            g.text(to_wstring(pendingCount()), 67, 309, 33, 12, skin::cobalt, true, true);
+            g.stroke(34, 184.5f, 374 + x, 184.5f, 0xedf1f7);
+            g.text(L"待办", 21, 305 + t, 48, 17, ink, true);
+            g.box(67, 307 + t, 33, 22, 10, skin::pale);
+            g.text(to_wstring(pendingCount()), 67, 309 + t, 33, 12, skin::cobalt, true, true);
             if (brief.streak)
-                g.text(L"连续记录 " + to_wstring(brief.streak) + L" 天", 112, 309, 152, 12, muted);
-            skin::card(g, 18, 342, 372, 193);
-            g.box(19, 343, 370, 37, 13, skin::frost);
-            g.box(19, 361, 370, 18, 0, skin::frost);
-            skin::icon(g, Agenda, 39, 362, skin::cobalt);
-            g.text(first, 55, 352, 187, 13, 0x435d81, true);
+                g.text(L"连续记录 " + to_wstring(brief.streak) + L" 天", 112, 309 + t, 152 + x, 12, muted);
+            skin::card(g, 18, 342 + t, 372 + x, 193 + y - t);
+            g.box(19, 343 + t, 370 + x, 37, 13, skin::frost);
+            g.box(19, 361 + t, 370 + x, 18, 0, skin::frost);
+            skin::icon(g, Agenda, 39, 362 + t, skin::cobalt);
+            g.text(first, 55, 352 + t, 187 + x, 13, 0x435d81, true);
             if (book.tasks.empty()) {
-                g.text(L"还没有待办", 18, 426, 372, 16, ink, true, true);
-                g.text(L"点「新待办」添加事项和提醒时间", 18, 456, 372, 13, muted, false, true);
+                g.text(L"还没有待办", 18, 426 + (t + y) / 2, 372 + x, 16, ink, true, true);
+                g.text(L"点「新待办」添加事项和提醒时间", 18, 456 + (t + y) / 2, 372 + x, 13, muted, false,
+                       true);
             }
         } else if (h == editor) {
-            skin::card(g, 18, 144, 372, 164);
+            skin::card(g, 18, 144, 372 + x, 188 + y);
             if (taskMode) {
-                g.stroke(34, 221, 374, 221, skin::border);
-                skin::icon(g, Date, 41, 247, skin::cobalt);
-                skin::icon(g, Repeat, 41, 285, skin::cobalt);
-                g.text(L"提醒", 58, 237, 46, 14, muted, true);
-                g.text(L"重复", 58, 275, 46, 14, muted, true);
-            } else {
-                g.text(L"另起一行，追加到便签末尾", 34, 278, 336, 12, muted);
-            }
-            g.text(L"Ctrl + Enter 保存    /    Esc 取消", 22, 330, 218, 12, muted);
+                g.stroke(34, 230 + y, 374 + x, 230 + y, skin::border);
+                for (int k = 0; k < 2; ++k) {
+                    float cy = 255 + y + k * 44;
+                    skin::icon(g, k ? Repeat : Date, 41, cy, skin::cobalt);
+                    g.text(k ? L"重复" : L"提醒", 58, cy - 11, 44, 14, ink, true);
+                    bool focus = GetFocus() == item(k ? Repeat : Date);
+                    g.box(104, cy - 17, (k ? 264 : 221) + x, 34, 10, skin::frost, 1,
+                          focus ? 0x89aee0 : 0xdceafb);
+                    if (!alarmOn)
+                        g.text(k ? L"不重复" : L"不提醒", 118, cy - 11, 140, 14, muted);
+                }
+            } else
+                g.text(L"另起一行，追加到便签末尾", 34, 302 + y, 336 + x, 12, muted);
+            g.text(L"Ctrl + Enter 保存    /    Esc 取消", 22, 354 + y, 218 + x, 12, muted);
         } else if (ringing >= 0) {
             auto &t = book.tasks[ringing];
             g.text(stamp(t.due).substr(12), 135, 37, 90, 21, skin::rose, true);
@@ -858,10 +840,10 @@ void draw(const DRAWITEMSTRUCT &d) {
     RECT r{0, 0, d.rcItem.right - d.rcItem.left, d.rcItem.bottom - d.rcItem.top};
     glassDC(d.hDC, r, GetDpiForWindow(h), [&](Glass &g) {
         float w = r.right * 96.f / GetDpiForWindow(h), b = r.bottom * 96.f / GetDpiForWindow(h);
-        g.d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        skin::typography(g);
         g.d->Clear(ColorF(skin::white));
         if ((d.CtlID == List || d.CtlID == Entries) && (d.itemState & ODS_SELECTED))
-            g.box(0, 1, w, b - 2, 10, 0xeff3ff);
+            g.box(0, 1, w, b - 2, 10, 0xe7f2ff);
         if (d.CtlID == Entries) {
             if (d.itemData >= book.journal.size())
                 return;
@@ -883,24 +865,73 @@ void draw(const DRAWITEMSTRUCT &d) {
             const auto &t = book.tasks[d.itemID];
             bool late = !t.done && t.due && t.due <= time(nullptr);
             if (t.done) {
-                g.dot(20, b / 2, 9, 9, skin::teal);
+                g.box(11, b / 2 - 9, 18, 18, 5, skin::teal);
                 skin::icon(g, Toggle, 20, b / 2, skin::white);
             } else
-                skin::ring(g, 20, b / 2, 8, late ? skin::rose : 0x90a5d7);
+                g.box(11.5f, b / 2 - 8.5f, 17, 17, 4.5f, 0xf7fbff, 1, late ? skin::rose : 0x779acf);
             W line = t.title;
             replace_if(line.begin(), line.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }, L' ');
-            g.text(line, 40, 4, w - 52, 14, t.done ? muted : ink, !t.done);
+            g.text(line, 40, 2, w - 52, 15, t.done ? muted : ink, !t.done);
             W status = t.done   ? L"已完成"
                        : !t.due ? L"无提醒"
                                 : (late ? L"已到期   " : L"提醒   ") + stamp(t.due);
             if (t.repeat)
                 status += L"  ·  " + repeatLabel(t.repeat);
-            g.text(status, 40, 25, w - 52, 12, late ? skin::rose : t.done ? skin::teal : muted);
+            g.text(status, 40, 24, w - 52, 12.5f, late ? skin::rose : t.done ? skin::teal : muted);
             return;
         }
         skin::button(g, d, w, b);
     });
     RestoreDC(d.hDC, n);
+}
+void repeatMenu() {
+    auto menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    static constexpr const wchar_t *options[] = {L"不重复",  L"每天",     L"每周",     L"工作日",
+                                                 L"每 2 天", L"每 14 天", L"每 30 天", L"自填间隔 1–365 天"};
+    int current = parseRepeat(textOf(item(Repeat)));
+    for (int i = 0; i < int(size(options)); ++i) {
+        bool checked = i < 7 && current == parseRepeat(options[i]);
+        AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0), i + 1, options[i]);
+    }
+    RECT r{};
+    GetWindowRect(item(Choices), &r);
+    int n = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, editor, nullptr);
+    DestroyMenu(menu);
+    if (n > 0 && n <= 8) {
+        SetWindowTextW(item(Repeat), n == 8 ? L"2" : options[n - 1]);
+        if (n == 8) {
+            SetFocus(item(Repeat));
+            SendMessageW(item(Repeat), EM_SETSEL, 0, -1);
+        }
+    }
+}
+// The system picker keeps native calendar, locale and field editing while active.
+LRESULT CALLBACK dateProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    if ((m == WM_PAINT || m == WM_PRINTCLIENT) && GetFocus() != h && !DateTime_GetMonthCal(h)) {
+        PAINTSTRUCT ps{};
+        HDC dc = m == WM_PAINT ? BeginPaint(h, &ps) : HDC(w);
+        RECT r{};
+        GetClientRect(h, &r);
+        glassDC(dc, r, GetDpiForWindow(h), [&](Glass &g) {
+            g.d->Clear(ColorF(skin::frost));
+            skin::typography(g);
+            float x = dip(h, r.right) - 14;
+            g.text(stamp(chosenTime()), 9, 3, x - 12, 14, ink, true);
+            g.stroke(x - 4, 12, x, 16, skin::cobalt, 1.6f);
+            g.stroke(x, 16, x + 4, 12, skin::cobalt, 1.6f);
+        });
+        if (m == WM_PAINT)
+            EndPaint(h, &ps);
+        return 0;
+    }
+    auto result = DefSubclassProc(h, m, w, l);
+    if (m == WM_KILLFOCUS || m == WM_SETFOCUS || m == DTM_SETSYSTEMTIME) {
+        InvalidateRect(h, nullptr, FALSE);
+        InvalidateRect(editor, nullptr, FALSE);
+    }
+    return result;
 }
 void command(int id, int event) {
     switch (id) {
@@ -914,12 +945,19 @@ void command(int id, int event) {
         if (historyOpen)
             welcome(time(nullptr));
         setPage(!historyOpen);
+        animate(board);
+        break;
+    case Alarm:
+        alarmOn = !alarmOn;
+        syncAlarm();
+        animate(editor);
+        break;
+    case Choices:
+        repeatMenu();
         break;
     case Repeat:
-        if (event == CBN_CLOSEUP && SendMessageW(item(Repeat), CB_GETCURSEL, 0, 0) == 7) {
-            SetWindowTextW(item(Repeat), L"2");
-            SendMessageW(item(Repeat), CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
-        }
+        if (event == EN_SETFOCUS || event == EN_KILLFOCUS)
+            InvalidateRect(editor, nullptr, FALSE);
         break;
     case Archive:
         if (searching)
@@ -985,6 +1023,7 @@ void command(int id, int event) {
         break;
     case Mode:
         setMode(!taskMode);
+        animate(editor);
         SetFocus(item(Input));
         break;
     case Submit:
@@ -1014,8 +1053,68 @@ void command(int id, int event) {
 LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_SHOWWINDOW:
+        if (w)
+            PostMessageW(h, WM_APP + 72, 0, 0);
+        else {
+            KillTimer(h, motionTimer);
+            surfaceOf(h).began = 0;
+        }
         if (h == editor || h == alert)
             redrawFaces();
+        break;
+    case WM_APP + 72:
+        animate(h);
+        return 0;
+    case WM_LBUTTONDOWN: {
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        int z = zone(h, dip(h, p.x), dip(h, p.y));
+        if (z) {
+            ClientToScreen(h, &p);
+            beginDrag(h, z, p);
+            return 0;
+        }
+        break;
+    }
+    case WM_MOUSEMOVE:
+        if (drag.window == h) {
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            ClientToScreen(h, &p);
+            dragTo(p);
+            return 0;
+        }
+        break;
+    case WM_LBUTTONUP:
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+        endDrag(h, m == WM_LBUTTONUP);
+        break;
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT && HWND(w) == h) {
+            POINT p{};
+            GetCursorPos(&p);
+            ScreenToClient(h, &p);
+            int z = zone(h, dip(h, p.x), dip(h, p.y));
+            if (z) {
+                auto c = z == Strip                                   ? IDC_HAND
+                         : z == Divider || z == Top || z == Bottom    ? IDC_SIZENS
+                         : z == Left || z == Right                    ? IDC_SIZEWE
+                         : z == (Left | Top) || z == (Right | Bottom) ? IDC_SIZENWSE
+                                                                      : IDC_SIZENESW;
+                SetCursor(LoadCursorW(nullptr, c));
+                return TRUE;
+            }
+        }
+        break;
+    case WM_SYSCOMMAND:
+        if ((w & 0xfff0) == SC_MINIMIZE && h != alert) {
+            fold(h, true);
+            return 0;
+        }
+        break;
+    case WM_NOTIFY:
+        if (h == editor && ((NMHDR *)l)->idFrom == Date && ((NMHDR *)l)->code == DTN_CLOSEUP) {
+            InvalidateRect(item(Date), nullptr, FALSE);
+        }
         break;
     case WM_ERASEBKGND:
         return 1;
@@ -1031,14 +1130,21 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CTLCOLORLISTBOX:
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
-        SetTextColor(HDC(w), RGB(32, 48, 80));
+        SetTextColor(HDC(w), RGB(32, 57, 86));
+        if (h == editor && HWND(l) == item(Repeat)) {
+            SetBkColor(HDC(w), RGB(234, 244, 255));
+            SetDCBrushColor(HDC(w), RGB(234, 244, 255));
+            return LRESULT(GetStockObject(DC_BRUSH));
+        }
         SetBkColor(HDC(w), RGB(255, 255, 255));
         return LRESULT(GetStockObject(WHITE_BRUSH));
     case WM_DRAWITEM:
         draw(*(DRAWITEMSTRUCT *)l);
         return TRUE;
     case WM_COMMAND:
-        if (LOWORD(w) == Hide || LOWORD(w) == IDCANCEL)
+        if (LOWORD(w) == Fold && HIWORD(w) == BN_CLICKED)
+            fold(h, true);
+        else if (LOWORD(w) == Hide || LOWORD(w) == IDCANCEL)
             SendMessageW(h, WM_CLOSE, 0, 0);
         else
             command(LOWORD(w), HIWORD(w));
@@ -1046,6 +1152,8 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_NCHITTEST: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         ScreenToClient(h, &p);
+        if (zone(h, dip(h, p.x), dip(h, p.y)))
+            return HTCLIENT;
         if (p.y < scale(h, h == alert ? 103 : 142) && ChildWindowFromPoint(h, p) == h)
             return HTCAPTION;
         break;
@@ -1066,6 +1174,15 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_TIMER:
+        if (w == motionTimer) {
+            if (motion(h) >= 1 || !motionAllowed() || !IsWindowVisible(h)) {
+                KillTimer(h, motionTimer);
+                surfaceOf(h).began = 0;
+            }
+            RECT band{0, 0, scale(h, extent(h).w), scale(h, compact(h) ? 38 : 142)};
+            InvalidateRect(h, &band, FALSE);
+            return 0;
+        }
         if (w == saveTimer)
             flush();
         if (w == clockTimer) {
@@ -1112,16 +1229,30 @@ bool key(MSG &msg) {
         return false;
     auto root = GetAncestor(msg.hwnd, GA_ROOT);
     bool ctrl = GetKeyState(VK_CONTROL) < 0;
+    if ((root == board || root == editor) && ctrl && msg.wParam == 'M') {
+        fold(root, !compact(root));
+        return true;
+    }
+    if ((root == board || root == editor) && compact(root)) {
+        if (msg.wParam == VK_RETURN || msg.wParam == VK_SPACE)
+            fold(root, false);
+        else if (msg.wParam == VK_ESCAPE)
+            SendMessageW(root, WM_CLOSE, 0, 0);
+        return true;
+    }
+    if (msg.hwnd == item(Repeat) && (msg.wParam == VK_F4 || msg.wParam == VK_DOWN)) {
+        repeatMenu();
+        return true;
+    }
     if (ctrl && msg.wParam == 'F' && root == board)
         openSearch();
-    else if (msg.wParam == VK_ESCAPE && (SendMessageW(item(Repeat), CB_GETDROPPEDSTATE, 0, 0) ||
-                                         SendMessageW(item(Month), CB_GETDROPPEDSTATE, 0, 0)))
+    else if (msg.wParam == VK_ESCAPE && SendMessageW(item(Month), CB_GETDROPPEDSTATE, 0, 0))
         return false;
     else if (searching && msg.wParam == VK_RETURN && (msg.hwnd == item(Entries) || msg.hwnd == item(Query)))
         openResult();
     else if (ctrl && msg.wParam == 'A' &&
              (msg.hwnd == item(Note) || msg.hwnd == item(Input) || msg.hwnd == item(Body) ||
-              msg.hwnd == item(Query)))
+              msg.hwnd == item(Query) || msg.hwnd == item(Repeat)))
         SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
     else if (ctrl && msg.wParam == VK_RETURN && root == editor)
         submit();
@@ -1170,6 +1301,7 @@ bool createWindows() {
     DWORD multi = ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
     add(board, Note, L"", L"EDIT", multi);
     add(board, Pin, book.top ? L"取消置顶" : L"置顶");
+    add(board, Fold, L"收起便签");
     add(board, Hide, L"×");
     add(board, Quick, L"速记");
     add(board, Add, L"＋ 待办");
@@ -1195,12 +1327,12 @@ bool createWindows() {
     add(editor, Input, L"", L"EDIT", multi);
     add(editor, Mode, L"改为待办");
     add(editor, Hide, L"×");
-    add(editor, Date, L"", DATETIMEPICK_CLASSW, DTS_SHOWNONE);
-    add(editor, Repeat, L"", L"COMBOBOX", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL);
-    for (auto label :
-         {L"不重复", L"每天", L"每周", L"工作日", L"每 2 天", L"每 14 天", L"每 30 天", L"自填间隔 1–365 天"})
-        SendMessageW(item(Repeat), CB_ADDSTRING, 0, LPARAM(label));
-    SendMessageW(item(Repeat), CB_LIMITTEXT, 12, 0);
+    add(editor, Fold, L"收起为悬浮条");
+    add(editor, Alarm, L"关闭提醒");
+    add(editor, Date, L"", DATETIMEPICK_CLASSW, DTS_SHORTDATEFORMAT);
+    add(editor, Repeat, L"", L"EDIT", ES_AUTOHSCROLL);
+    add(editor, Choices, L"选择重复周期");
+    SendMessageW(item(Repeat), EM_SETLIMITTEXT, 12, 0);
     add(editor, Submit, L"追加到便签");
     add(alert, Later, L"10 分钟后提醒");
     add(alert, ViewTask, L"查看");
@@ -1213,6 +1345,7 @@ bool createWindows() {
         SetWindowSubclass(item(id), skin::scrollWhenNeeded, 1, 0);
     SendMessageW(item(Note), EM_SETLIMITTEXT, 0, 0);
     SendMessageW(item(Input), EM_SETLIMITTEXT, 0, 0);
+    SetWindowSubclass(item(Date), dateProc, 1, 0);
     DateTime_SetFormat(item(Date), L"yyyy-MM-dd   HH:mm");
     changing = true;
     SetWindowTextW(item(Note), book.note.c_str());

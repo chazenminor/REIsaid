@@ -27,7 +27,13 @@ struct Draft {
 struct Entry {
     W when, action, text, reply;
 };
+// Expanded sizes are device-independent. A strip never overwrites these preferences.
+struct WindowSize {
+    int w, h;
+};
 struct Book {
+    WindowSize panel{408, 600}, composer{408, 398};
+    int noteShare = 390, historyShare = 632; // thousandths of the available area
     W note;
     vector<Task> tasks;
     optional<Draft> recovery;
@@ -36,6 +42,7 @@ struct Book {
     time_t lastActive = 0, focusUntil = 0;
     W reviewDay;
     bool focusReady = false, bubbles = true, eveningReview = true, autoBackup = true;
+    bool checkUpdates = false;
     bool top = false;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
 
@@ -139,9 +146,17 @@ Book readBook() {
     b.autoBackup = j.value("autoBackup", true);
     if (b.focusUntil < 0 || (b.focusUntil && (!localTime(b.focusUntil).wYear || b.focusReady)))
         throw runtime_error("focus timer");
+    b.checkUpdates = j.contains("checkUpdates") && j["checkUpdates"] == true;
     b.top = j.at("top");
     b.x = j.at("x");
     b.y = j.at("y");
+    auto dim = [&](const char *key, int fallback, int low, int high) {
+        return j.contains(key) && j[key].is_number_integer() ? clamp(j[key].get<int>(), low, high) : fallback;
+    };
+    b.panel = {dim("panelWidth", 408, 376, 8192), dim("panelHeight", 600, 480, 8192)};
+    b.composer = {dim("composerWidth", 408, 376, 8192), dim("composerHeight", 398, 374, 8192)};
+    b.noteShare = dim("noteShare", 390, 0, 1000);
+    b.historyShare = dim("historyShare", 632, 0, 1000);
     for (auto &r : j.at("tasks")) {
         Task task{wide(r.at("title")), r.at("due").get<time_t>(), r.at("done").get<bool>(),
                   r.at("acknowledged").get<bool>()};
@@ -190,7 +205,14 @@ bool writeBook(const Book &b) {
                {"eveningReview", b.eveningReview},
                {"autoBackup", b.autoBackup},
                {"note", utf(b.note)},
+               {"checkUpdates", b.checkUpdates},
                {"top", b.top},
+               {"panelWidth", b.panel.w},
+               {"panelHeight", b.panel.h},
+               {"composerWidth", b.composer.w},
+               {"composerHeight", b.composer.h},
+               {"noteShare", b.noteShare},
+               {"historyShare", b.historyShare},
                {"x", b.x},
                {"morningDay", utf(b.morningDay)},
                {"lastActive", b.lastActive},

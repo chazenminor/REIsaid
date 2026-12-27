@@ -50,6 +50,31 @@ int checks(W args) {
         if (!ok)
             bad++;
     };
+    {
+        using namespace updates;
+        check(parseVersion("memo-v5-snow")<updates::current && parseVersion("memo-v6")==updates::current &&
+            parseVersion("memo-v6.0.1")>updates::current && parseVersion("memo-v10-ice")>updates::current &&
+            !parseVersion("memo-v7/../") && !parseVersion("memo-v8.2.") && !parseVersion("memo-v1000"),
+            "Memo update release ordering and tag validation");
+        const string hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        J asset={{"name",zipName},{"state","uploaded"},{"size",3},{"digest","sha256:"+hash},
+            {"browser_download_url",string(repo)+"download/memo-v7/"+zipName}};
+        J release={{"tag_name","memo-v7"},{"draft",false},{"prerelease",false},{"assets",J::array({asset})}};
+        auto r=updates::parse(release);
+        check(matches(r,"abc") && !matches(r,"abd") && !matches(r,"abcx"),"Memo update authentic size and SHA-256 mismatch");
+        auto reject=[](J j){try{updates::parse(j);return false;}catch(...){return true;}};
+        auto changed=release; changed["prerelease"]=true;
+        check(reject(changed),"Memo update excludes prereleases");
+        changed=release; changed["assets"][0]["browser_download_url"]="https://example.com/REIsaid-Memo-win64.zip";
+        check(reject(changed),"Memo update rejects other download locations");
+        changed=release; changed["assets"][0]["digest"]=nullptr;
+        check(reject(changed),"Memo update requires digest");
+        changed=release; changed["assets"].push_back(asset);
+        check(reject(changed),"Memo update ambiguous asset rejected");
+        bool invalid=false;
+        try{sumFile(hash+" *Other.zip");}catch(...){invalid=true;}
+        check(invalid && sumFile(hash+" *"+zipName+"\r\n")==hash,"Memo rate-limit fallback binds checksum to exact filename");
+    }
     setField(1, L"https://example.org/v1");
     setField(2, L"not-a-key");
     setField(3, L"text");
@@ -568,11 +593,11 @@ int checks(W args) {
             check(readBook().note.ends_with(L"\r\n    code()\r\n"), "Memo quick note preserves indentation and newline");
             check(!readBook().recovery, "Memo submitted recovery cannot duplicate on restart");
             SendMessageW(item(Add), BM_CLICK, 0, 0);
-            DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+            SendMessageW(item(Alarm),BM_CLICK,0,0);
             compose(true);
-            SYSTEMTIME pickedTime{};
-            check(DateTime_GetSystemtime(item(Date), &pickedTime) == GDT_NONE, "Memo retains time-only draft on reopen");
+            check(!alarmOn && chosenTime()==0, "Memo retains time-only draft on reopen");
             auto future = localTime(now + 3600);
+            SendMessageW(item(Alarm),BM_CLICK,0,0);
             DateTime_SetSystemtime(item(Date), GDT_VALID, &future);
             SetWindowTextW(item(Input), L"复查");
             SendMessageW(item(Submit), BM_CLICK, 0, 0);
@@ -619,14 +644,14 @@ int checks(W args) {
                 SendMessageW(item(Toggle), BM_CLICK, 0, 0);
                 check(!showing(memo::Reply::Cleared), "Memo reopen cancels completion expression");
                 SendMessageW(item(Edit), BM_CLICK, 0, 0);
-                DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+                SendMessageW(item(Alarm),BM_CLICK,0,0);
                 auto answer = SetTimer(nullptr, 0, 30, answerMemoDialog);
                 SendMessageW(editor, WM_CLOSE, 0, 0);
                 KillTimer(nullptr, answer);
                 check(IsWindowVisible(editor), "Memo cancel discard protects reminder-only edit");
                 if (!IsWindowVisible(editor)) {
                     compose(true, 0);
-                    DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+                    SendMessageW(item(Alarm),BM_CLICK,0,0);
                 }
                 SetWindowTextW(item(Input), L"不需要提醒");
                 SendMessageW(item(Submit), BM_CLICK, 0, 0);

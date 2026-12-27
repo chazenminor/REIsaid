@@ -169,7 +169,7 @@ void preview() {
         respond(book.journal.back().reply);
         if (!createWindows()) return;
         auto snapshot = [&](HWND h, const char *file) {
-            int w = memo::scale(h, memo::width), b = memo::scale(h, memo::height(h));
+            int w = memo::scale(h, memo::extent(h).w), b = memo::scale(h,memo::extent(h).h);
             SetWindowPos(h, HWND_BOTTOM, -30000, -30000, w, b, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             UpdateWindow(h);
             capture(w, b, file, [h](HDC dc) { PrintWindow(h, dc, PW_CLIENTONLY); });
@@ -178,9 +178,17 @@ void preview() {
         syncBrief(sampleTime);
         respond(rei::say("carry"), memo::Reply::Carry);
         snapshot(board, "memo.png");
+        book.panel={376,480}; book.noteShare=1000; layout(board); snapshot(board,"small.png");
+        book.panel={620,710}; book.noteShare=510; layout(board); snapshot(board,"large.png");
+        book.panel={408,600}; book.noteShare=390;
         setPage(true);
         loadDay(dayOf(sampleTime));
         snapshot(board, "timeline.png");
+        searching=true;
+        SendMessageW(item(Month),CB_ADDSTRING,0,LPARAM(L"全部月份"));
+        SendMessageW(item(Month),CB_SETCURSEL,0,0);
+        loadDay(dayOf(sampleTime)); snapshot(board,"archive.png");
+        searching=false;
         reviewing = true;
         layout(board);
         loadDay(dayOf(sampleTime));
@@ -189,6 +197,16 @@ void preview() {
         setMode(false);
         SetWindowTextW(item(Input), L"会前把修改稿发给大家");
         snapshot(editor, "quick-note.png");
+        setMode(true);
+        setTime(sampleTime+3600);
+        SetWindowTextW(item(Repeat),L"每天");
+        snapshot(editor,"repeat.png");
+        for(HWND h:{board,editor}){
+            surfaceOf(h).folded=true;layout(h);
+            snapshot(h,h==board?"board-strip.png":"task-strip.png");
+            if(h==editor){setMode(false);snapshot(h,"quick-strip.png");}
+            surfaceOf(h).folded=false;layout(h);
+        }
         ringing = 0;
         alertLine = rei::say("remind");
         record(book, L"提醒", taskText(book.tasks[0]), "remind", sampleTime+3600);

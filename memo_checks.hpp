@@ -38,6 +38,9 @@ template <typename Check> void checkRoutines(Check check) {
     sample.bubbles = false;
     sample.autoBackup = false;
     sample.eveningReview = false;
+    check(!sample.checkUpdates, "Memo update check is opt-in");
+    sample.checkUpdates = true;
+    check(writeBook(sample) && readBook().checkUpdates, "Memo update opt-in survives restart");
     check(writeBook(sample), "Memo save repeat and running focus timer");
     auto restored = readBook();
     check(restored.tasks.at(0).repeat == 1 && restored.tasks[0].scheduled == sample.tasks[0].scheduled &&
@@ -168,6 +171,88 @@ template <typename Check> void checkRoutines(Check check) {
     SendMessageW(list, WM_LBUTTONUP, 0, point);
     check(!book.tasks[0].done && book.journal.back().action == L"重开",
           "Memo checking completed item reopens it");
+    // Exercise the actual native hit targets and drag messages, with isolated data.
+    auto swipe = [](HWND h, int x, int y, int dx, int dy) {
+        auto point = [&](int a, int b) { return MAKELPARAM(scale(h, a), scale(h, b)); };
+        SendMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON, point(x, y));
+        SendMessageW(h, WM_MOUSEMOVE, MK_LBUTTON, point(x + dx, y + dy));
+        SendMessageW(h, WM_LBUTTONUP, 0, point(x + dx, y + dy));
+    };
+    auto bounds = [](HWND child) {
+        RECT r{};
+        GetWindowRect(child, &r);
+        MapWindowPoints(nullptr, GetParent(child), reinterpret_cast<POINT *>(&r), 2);
+        return r;
+    };
+    position(board, {0, 0}, true);
+    Grid startGrid(board);
+    auto prevHeight = bounds(item(Note)).bottom;
+    swipe(board, 200, startGrid.split, 0, 24);
+    check(bounds(item(Note)).bottom > prevHeight && bounds(item(List)).top > bounds(item(Note)).bottom,
+          "Memo split drag grows note without crossing tasks");
+    swipe(board, book.panel.w - 12, book.panel.h - 12, -120, -170);
+    check(book.panel.w == 376 && book.panel.h == 480 && bounds(item(List)).bottom < bounds(item(Toggle)).top,
+          "Memo resize grip clamps to usable minimum");
+    int ratio = book.noteShare;
+    setPage(true);
+    swipe(board, 170, Grid(board).split, 0, -30);
+    check(book.noteShare == ratio && book.historyShare < 632 &&
+              bounds(item(Entries)).bottom < bounds(item(Body)).top,
+          "Memo independent history divider");
+    check(flush() && readBook().panel.w == 376 && readBook().historyShare == book.historyShare,
+          "Memo remembers expanded layout");
+    SendMessageW(GetDlgItem(board, Fold), BM_CLICK, 0, 0);
+    check(compact(board) && extent(board).h == 38 && GetFocus() == board &&
+              (GetWindowLongW(board, GWL_EXSTYLE) & WS_EX_TOPMOST),
+          "Memo board collapses to topmost strip");
+    swipe(board, 56, 15, 15, 6);
+    check(compact(board), "Memo dragging strip does not expand it");
+    swipe(board, 56, 15, 0, 0);
+    check(!compact(board) && historyOpen && extent(board).w == 376 &&
+              !(GetWindowLongW(board, GWL_EXSTYLE) & WS_EX_TOPMOST),
+          "Memo strip restores page, pin state and size");
+    setPage(false);
+    quickNote();
+    SetWindowTextW(item(Input), L"草稿 ABC");
+    SendMessageW(item(Input), EM_SETSEL, 1, 3);
+    SendMessageW(GetDlgItem(editor, Fold), BM_CLICK, 0, 0);
+    check(compact(editor) && hasDraft() && !taskMode, "Memo quick draft stays unsent in strip");
+    quickNote();
+    check(!compact(editor) && textOf(item(Input)) == L"草稿 ABC" &&
+              SendMessageW(item(Input), EM_GETSEL, 0, 0) == MAKELONG(1, 3),
+          "Memo hotkey restores selected draft text");
+    SendMessageW(item(Mode), BM_CLICK, 0, 0);
+    SetWindowTextW(item(Repeat), L"17");
+    auto due = chosenTime();
+    SendMessageW(item(Alarm), BM_CLICK, 0, 0);
+    check(!chosenTime() && !IsWindowVisible(item(Repeat)) && !IsWindowVisible(item(Date)),
+          "Memo alarm switch disables both fields");
+    SendMessageW(item(Alarm), BM_CLICK, 0, 0);
+    swipe(editor, book.composer.w - 12, book.composer.h - 12, 60, 50);
+    check(bounds(item(Input)).bottom < bounds(item(Date)).top &&
+              bounds(item(Repeat)).bottom < bounds(item(Submit)).top && book.composer.w > 408,
+          "Memo composer reflows date, recurrence and save");
+    fold(editor, true);
+    check(taskMode && compact(editor) && checkpoint() && readBook().recovery->repeatText == L"17",
+          "Memo folded task checkpoints with interval");
+    swipe(editor, 32, 15, 0, 0);
+    check(!compact(editor) && chosenTime() == due && textOf(item(Repeat)) == L"17",
+          "Memo task restores due and repeat");
+    SendMessageW(item(Alarm), BM_CLICK, 0, 0);
+    submit();
+    check(!readBook().tasks[0].due && !readBook().tasks[0].repeat,
+          "Memo disabled reminder never saves hidden recurrence");
+    auto savedMotion = cfg.motion;
+    cfg.motion = false;
+    surfaceOf(board).began = 0;
+    animate(board);
+    check(motion(board) == 1, "Memo motion preference disables flurry");
+    cfg.motion = savedMotion;
+    surfaceOf(board).began = GetTickCount64() - 340;
+    check(motion(board) > .45f && motion(board) < .6f, "Memo window animation has intermediate frames");
+    surfaceOf(board).began = GetTickCount64() - 750;
+    SendMessageW(board, WM_TIMER, motionTimer, 0);
+    check(!surfaceOf(board).began && motion(board) == 1, "Memo animation timer stops after transition");
     auto noon = at(2027, 6, 21, 12);
     quickNote();
     auto focus = GetFocus();
