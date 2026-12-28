@@ -5,7 +5,7 @@ $out='build\installer-test-'+[guid]::NewGuid().ToString('N')
 & .\build.ps1 -OutDir $out -InstallerTest
 $bin=(Get-ChildItem .tools -Filter clang++.exe -Recurse | Select-Object -First 1).DirectoryName
 $work=(Resolve-Path $out).Path
-$resource=(Get-Content portraits.rc -Raw).Replace('6.0.1','6.0.2').Replace('6,0,1,0','6,0,2,0')
+$resource=(Get-Content portraits.rc -Raw).Replace('6.1.0','6.1.1').Replace('6,1,0,0','6,1,1,0')
 Set-Content -LiteralPath "$work\fixture.rc" -Value $resource -Encoding ASCII
 & "$bin\x86_64-w64-mingw32-windres.exe" -i "$work\fixture.rc" -o "$work\fixture.o" -O coff
 if($LASTEXITCODE){throw 'resources'}

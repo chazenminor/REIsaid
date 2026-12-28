@@ -15,23 +15,64 @@ template <typename Check> void checkRoutines(Check check) {
           "Memo leap day shortcuts and relative labels");
     auto friday = at(2026, 12, 25);
     Task t{L"记录进度", friday};
-    t.repeat = -1;
+    t.repeat = {-1};
     check(nextOccurrence(t, friday) == at(2026, 12, 28), "Memo weekday repeat skips weekends");
-    t.repeat = 7;
+    t.repeat = {7};
     check(nextOccurrence(t, at(2027, 1, 8, 12)) == at(2027, 1, 15),
           "Memo overdue weekly task advances across year without a backlog");
-    t.repeat = 3;
+    t.repeat = {3};
     check(nextOccurrence(t, friday - 60) == at(2026, 12, 28) &&
               nextOccurrence(t, at(2026, 12, 31, 8)) == at(2026, 12, 31),
           "Memo early and late completion use calendar interval");
-    t.repeat = 1;
+    t.repeat = {1};
     t.scheduled = at(2028, 2, 28, 23, 55);
     t.due = t.scheduled + 600;
     check(nextOccurrence(t, t.due) == at(2028, 2, 29, 23, 55),
           "Memo snooze across midnight keeps scheduled time on leap day");
-    check(parseRepeat(L"0") == -2 && parseRepeat(L"366") == -2 && parseRepeat(L"每 14 天") == 14 &&
-              parseRepeat(L"30") == 30 && parseRepeat(L"工作日") == -1 && parseRepeat(L"每周") == 7,
-          "Memo recurrence choices and custom range validation");
+    check(!parseRepeat(L"0") && !parseRepeat(L"366") && parseRepeat(L"每 14 天") == Recurrence{14} &&
+              parseRepeat(L"30") == Recurrence{30} && parseRepeat(L"工作日") == Recurrence{-1} &&
+              parseRepeat(L"每周") == Recurrence{7}, "Memo recurrence choices and custom range validation");
+    check(parseRepeat(L"每小时") == Recurrence{.hours = 1} && parseRepeat(L"每隔 3 个小时") == Recurrence{.hours = 3} &&
+              parseRepeat(L"3h") == parseRepeat(L"3小时") && parseRepeat(L"3H") != parseRepeat(L"3") &&
+              parseRepeat(L"999h") == Recurrence{.hours = 999}, "Memo hourly input keeps bare numbers in days");
+    check(!parseRepeat(L"0小时") && !parseRepeat(L"1000h") && !parseRepeat(L"-2h") &&
+              !parseRepeat(L"1.5h") && !parseRepeat(L"每 小时"), "Memo rejects invalid hour intervals");
+    bool roundTrip = true;
+    for (int n = 1; n <= 999; ++n) {
+        Recurrence rule{.hours = n};
+        roundTrip &= parseRepeat(repeatLabel(rule)) == rule;
+    }
+    check(roundTrip, "Memo every supported hourly label reopens at the original frequency");
+    Task hourly{L"休息", midnight};
+    hourly.repeat = {.hours = 1};
+    check(nextOccurrence(hourly, midnight - 60) == midnight + 3600 &&
+              nextOccurrence(hourly, midnight) == at(2028, 1, 1, 0, 55),
+          "Memo hourly rollover across year and early completion");
+    hourly.repeat = {.hours = 3};
+    hourly.scheduled = midnight;
+    hourly.due = midnight + 600;
+    check(nextOccurrence(hourly, hourly.due) == midnight + 3 * 3600 &&
+              nextOccurrence(hourly, midnight + 9 * 3600) == midnight + 12 * 3600 &&
+              nextOccurrence(hourly, midnight + 43 * 3600) == midnight + 45 * 3600,
+          "Memo hourly snooze keeps the anchor and skips missed slots including exact boundaries");
+    Book hours;
+    hours.tasks = {hourly, t};
+    check(writeBook(hours) && readBook().tasks[0].repeat == hourly.repeat &&
+              readBook().tasks[0].scheduled == midnight && readBook().tasks[1].repeat == t.repeat,
+          "Memo mixed hourly and daily reminders survive restart");
+    auto fileVersion = [] {
+        ifstream f(home / L"memo.json", ios::binary);
+        return J::parse(f).at("version").get<int>();
+    };
+    check(fileVersion() == 4, "Memo hourly rules use a format older readers cannot silently overwrite");
+    auto conflicting = hours;
+    conflicting.tasks[0].repeat.days = 1;
+    check(!writeBook(conflicting) && readBook().tasks.at(0).repeat == hourly.repeat,
+          "Memo cannot save conflicting hours and days over a good file");
+    check(advanceOccurrence(hours, 0, true, hourly.due) && hours.tasks[0].due == midnight + 3 * 3600 &&
+              hours.journal.back().text.find(L"每 3 小时") != W::npos &&
+              advanceOccurrence(hours, 0, false, midnight + 3 * 3600) && hours.tasks[0].due == midnight + 6 * 3600,
+          "Memo skip and finish renew hourly reminders and record the interval");
     Book sample;
     sample.tasks = {t};
     sample.tasks[0].announced = true;
@@ -50,8 +91,9 @@ template <typename Check> void checkRoutines(Check check) {
     sample.checkUpdates = true;
     check(writeBook(sample) && readBook().checkUpdates, "Memo update opt-in survives restart");
     check(writeBook(sample), "Memo save repeat and running focus timer");
+    check(fileVersion() == 3, "Memo day-only books still save in v3 format");
     auto restored = readBook();
-    check(restored.tasks.at(0).repeat == 1 && restored.tasks[0].scheduled == sample.tasks[0].scheduled &&
+    check(restored.tasks.at(0).repeat == Recurrence{1} && restored.tasks[0].scheduled == sample.tasks[0].scheduled &&
               restored.focusUntil == sample.focusUntil && !restored.eveningReview && !restored.bubbles &&
               !restored.autoBackup,
           "Memo restart preserves routines and opt-outs");
@@ -187,7 +229,7 @@ template <typename Check> void checkRoutines(Check check) {
           "Memo logoff protects repeat-only drafts");
     SetWindowTextW(item(Input), L"定时复习 ABC");
     submit();
-    check(book.tasks.size() == 1 && book.tasks[0].repeat == 3 && !readBook().recovery,
+    check(book.tasks.size() == 1 && book.tasks[0].repeat == Recurrence{3} && !readBook().recovery,
           "Memo native editor commits a three-day task");
     if (!book.tasks.empty()) {
         book.tasks[0].due = book.tasks[0].scheduled = time(nullptr) - 60;
@@ -212,6 +254,30 @@ template <typename Check> void checkRoutines(Check check) {
         check(readBook().tasks[0].due == next && book.tasks[0].title == L"修改后 ABC",
               "Memo stale title edit cannot roll back the next reminder");
     }
+    compose(true, 0);
+    customRepeat(true);
+    SendMessageW(item(Repeat), EM_REPLACESEL, TRUE, LPARAM(L"5"));
+    check(textOf(item(Repeat)) == L"每 5 小时" && checkpoint() &&
+              readBook().recovery->repeatText == L"每 5 小时", "Memo custom hourly input replaces only the count");
+    submit();
+    check(readBook().tasks.at(0).repeat == Recurrence{.hours = 5} && !readBook().recovery,
+          "Memo editor switches from a daily to hourly rule on disk");
+    compose(true, 0);
+    check(!hasDraft() && textOf(item(Repeat)) == L"每 5 小时", "Memo hourly editor reopens cleanly");
+    auto anchor = time(nullptr) / 60 * 60 - 60;
+    setTime(anchor);
+    initialDue = anchor;
+    book.tasks[0].due = book.tasks[0].scheduled = anchor;
+    updateTasks(0);
+    check(ringing == 0 && textOf(item(Ack)) == L"跳过本次", "Memo hourly due task offers skip");
+    click(Ack);
+    check(ringing < 0 && chosenTime() == anchor + 5 * 3600 && readBook().tasks.at(0).due == chosenTime(),
+          "Memo skipping an hourly alert updates the editor and saved task");
+    customRepeat(false);
+    SendMessageW(item(Repeat), EM_REPLACESEL, TRUE, LPARAM(L"3"));
+    submit();
+    check(readBook().tasks.at(0).repeat == Recurrence{3},
+          "Memo switching back to a day interval clears the hourly rule");
     openSearch();
     SetWindowTextW(item(Query), L"abc");
     int hits = int(SendMessageW(item(Entries), LB_GETCOUNT, 0, 0));
@@ -334,6 +400,7 @@ template <typename Check> void checkRoutines(Check check) {
     swipe(editor, 32, 15, 0, 0);
     check(!compact(editor) && chosenTime() == due && textOf(item(Repeat)) == L"17",
           "Memo task restores due and repeat");
+    SetWindowTextW(item(Repeat), L"每小时");
     SendMessageW(item(Alarm), BM_CLICK, 0, 0);
     submit();
     check(!readBook().tasks[0].due && !readBook().tasks[0].repeat,

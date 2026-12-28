@@ -461,7 +461,7 @@ void compose(bool task, int index = -1, const Draft *restore = nullptr) {
         editing = index;
         setTime(index < 0 ? time(nullptr) + 1800 : book.tasks[index].due);
         initialDue = chosenTime();
-        initialRepeat = repeatLabel(index < 0 ? 0 : book.tasks[index].repeat);
+        initialRepeat = repeatLabel(index < 0 ? Recurrence{} : book.tasks[index].repeat);
         SetWindowTextW(item(Repeat), restore && !restore->repeatText.empty() ? restore->repeatText.c_str()
                                                                              : initialRepeat.c_str());
         if (restore && task) {
@@ -549,13 +549,16 @@ void submit() {
         text = trim(text);
         time_t due = chosenTime();
         bool same = i >= 0 && due && due / 60 == next.tasks[i].due / 60;
-        int repeat = alarmOn ? parseRepeat(textOf(item(Repeat))) : 0;
-        if (repeat < -1 || (repeat && !due)) {
-            MessageBoxW(editor, L"重复可选每天、每周、工作日，或直接输入 1–365 的天数。", L"零语 Memo",
-                        MB_ICONINFORMATION);
+        auto parsed = alarmOn ? parseRepeat(textOf(item(Repeat))) : Recurrence{};
+        if (!parsed || (*parsed && !due)) {
+            MessageBoxW(editor, L"请选择重复周期，或输入 1–999 小时（如 3h）或 1–365 天（如 3）。",
+                        L"零语 Memo", MB_ICONINFORMATION);
+            SetFocus(item(Repeat));
+            SendMessageW(item(Repeat), EM_SETSEL, 0, -1);
             return;
         }
-        if (repeat == -1 && due > 0 && (!same || next.tasks[i].repeat != -1) &&
+        auto repeat = *parsed;
+        if (repeat.days == -1 && due > 0 && (!same || next.tasks[i].repeat.days != -1) &&
             (localTime(due).wDayOfWeek == 0 || localTime(due).wDayOfWeek == 6)) {
             MessageBoxW(editor, L"请将工作日的首次提醒设在周一至周五。", L"零语 Memo", MB_ICONINFORMATION);
             return;
@@ -900,28 +903,47 @@ void draw(const DRAWITEMSTRUCT &d) {
     });
     RestoreDC(d.hDC, n);
 }
+void customRepeat(bool hourly) {
+    auto current = parseRepeat(textOf(item(Repeat))).value_or(Recurrence{});
+    int count = hourly ? current.hours : current.days;
+    W digits = to_wstring(count > 0 ? count : 2);
+    W text = L"每 " + digits + (hourly ? L" 小时" : L" 天");
+    SetWindowTextW(item(Repeat), text.c_str());
+    SetFocus(item(Repeat));
+    SendMessageW(item(Repeat), EM_SETSEL, 2, 2 + digits.size());
+}
 void repeatMenu() {
     auto menu = CreatePopupMenu();
     if (!menu)
         return;
-    static constexpr const wchar_t *options[] = {L"不重复",  L"每天",     L"每周",     L"工作日",
-                                                 L"每 2 天", L"每 14 天", L"每 30 天", L"自填间隔 1–365 天"};
-    int current = parseRepeat(textOf(item(Repeat)));
-    for (int i = 0; i < int(size(options)); ++i) {
-        bool checked = i < 7 && current == parseRepeat(options[i]);
-        AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0), i + 1, options[i]);
+    constexpr Recurrence presets[] = {{}, {.hours = 1}, {.hours = 2}, {.hours = 3}, {.hours = 4},
+                                      {.hours = 6}, {.hours = 12}, {1}, {7}, {-1}, {2}, {14}, {30}};
+    constexpr int customHours = size(presets) + 1, customDays = customHours + 1;
+    auto current = parseRepeat(textOf(item(Repeat)));
+    auto append = [&](int id, const W &label, bool checked) {
+        AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0), id, label.c_str());
+    };
+    bool matched = false;
+    for (int i = 0; i < int(size(presets)); ++i) {
+        auto rule = presets[i];
+        if (i && presets[i - 1].hours && !rule.hours) {
+            append(customHours, L"自定义小时数…", !matched && current && current->hours);
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        }
+        append(i + 1, repeatLabel(rule), current == rule);
+        matched |= current == rule;
+        if (!rule)
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     }
+    append(customDays, L"自定义天数…", !matched && current && current->days > 0);
     RECT r{};
     GetWindowRect(item(Choices), &r);
     int n = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, editor, nullptr);
     DestroyMenu(menu);
-    if (n > 0 && n <= 8) {
-        SetWindowTextW(item(Repeat), n == 8 ? L"2" : options[n - 1]);
-        if (n == 8) {
-            SetFocus(item(Repeat));
-            SendMessageW(item(Repeat), EM_SETSEL, 0, -1);
-        }
-    }
+    if (n == customHours || n == customDays)
+        customRepeat(n == customHours);
+    else if (n > 0 && n < customHours)
+        SetWindowTextW(item(Repeat), repeatLabel(presets[n - 1]).c_str());
 }
 void command(int id, int event) {
     if (id >= schedule::Cancel && id <= schedule::Apply) {

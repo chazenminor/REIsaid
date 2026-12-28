@@ -934,7 +934,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
         try {
             ifstream f("fixture.zip",ios::binary);
             string data(istreambuf_iterator<char>(f),{});
-            updates::Release r{"memo-v6.0.2",updates::checksum(data),6000002,data.size()};
+            updates::Release r{"memo-v6.1.1",updates::checksum(data),6001001,data.size()};
             if(args==L"--testinstall-bad") r.sha=string(64,'0');
             auto staged=updates::prepare(r,data);
             if(args==L"--testinstall-accept" && !staged.signal(L"install"))return 2;

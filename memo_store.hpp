@@ -5,6 +5,17 @@
 #include <optional>
 
 namespace memo {
+struct Recurrence {
+    int days{};  // -1 for weekdays, 1..365 for calendar days.
+    int hours{}; // Fixed elapsed hours, independent of local calendar changes.
+    bool operator==(const Recurrence &) const = default;
+    explicit operator bool() const {
+        return days || hours;
+    }
+    bool valid() const {
+        return hours ? !days && hours > 0 && hours <= 999 : days >= -1 && days <= 365;
+    }
+};
 struct Task {
     W title;
     time_t due = 0;
@@ -14,7 +25,7 @@ struct Task {
     uint64_t id = ++serial;
     bool announced = false;
     W createdDay{};       // Unknown on older tasks; don't infer it from potentially duplicate titles.
-    int repeat = 0;       // -1 Monday–Friday, 0 once, 1..365 calendar days.
+    Recurrence repeat{};
     time_t scheduled = 0; // Original occurrence, unchanged by snooze.
 };
 struct Draft {
@@ -97,7 +108,10 @@ W dayOf(time_t t) {
 bool passive(const W &action) {
     return action == L"提醒" || action == L"专注结束";
 }
-W repeatLabel(int days) {
+W repeatLabel(Recurrence rule) {
+    if (rule.hours)
+        return rule.hours == 1 ? L"每小时" : L"每 " + to_wstring(rule.hours) + L" 小时";
+    int days = rule.days;
     if (days == -1)
         return L"工作日";
     if (days == 1)
@@ -131,7 +145,8 @@ Book readBook() {
         return b;
     ifstream f(path, ios::binary);
     auto j = J::parse(f);
-    if ((j.at("version") != 1 && j.at("version") != 2 && j.at("version") != 3) || !j.at("tasks").is_array())
+    auto &version = j.at("version");
+    if (!version.is_number_integer() || version < 1 || version > 4 || !j.at("tasks").is_array())
         throw runtime_error("memo format");
     b.note = wide(j.at("note"));
     b.morningDay = wide(j.value("morningDay", string{}));
@@ -164,9 +179,20 @@ Book readBook() {
             throw runtime_error("memo task");
         task.announced = r.value("announced", false);
         task.createdDay = wide(r.value("createdDay", string{}));
-        task.repeat = r.value("repeat", 0);
+        if (r.contains("repeat")) {
+            const auto &days = r.at("repeat");
+            if (!days.is_number_integer() || days < -1 || days > 365)
+                throw runtime_error("memo day recurrence");
+            task.repeat.days = days.get<int>();
+        }
+        if (r.contains("repeatHours")) {
+            const auto &hours = r.at("repeatHours");
+            if (version != 4 || !hours.is_number_integer() || hours < 1 || hours > 999)
+                throw runtime_error("memo hourly recurrence");
+            task.repeat.hours = hours.get<int>();
+        }
         task.scheduled = r.value("scheduled", task.due);
-        if (task.repeat < -1 || task.repeat > 365 ||
+        if (!task.repeat.valid() ||
             (task.repeat && (!task.due || task.scheduled <= 0 || !localTime(task.scheduled).wYear)))
             throw runtime_error("memo recurrence");
         b.tasks.push_back(std::move(task));
@@ -224,15 +250,23 @@ bool writeBook(const Book &b) {
                                     {"action", utf(e.action)},
                                     {"text", utf(e.text)},
                                     {"reply", utf(e.reply)}});
-        for (auto &t : b.tasks)
+        for (auto &t : b.tasks) {
+            if (!t.repeat.valid() || (t.repeat && t.due <= 0))
+                return false;
             j["tasks"].push_back({{"title", utf(t.title)},
                                   {"due", t.due},
                                   {"done", t.done},
-                                  {"repeat", t.repeat},
+                                  {"repeat", t.repeat.days},
                                   {"scheduled", t.scheduled ? t.scheduled : t.due},
                                   {"createdDay", utf(t.createdDay)},
                                   {"announced", t.announced},
                                   {"acknowledged", t.acknowledged}});
+            if (t.repeat.hours) {
+                // Keep v3 for day-only books. Older readers must not discard an hourly rule on save.
+                j["version"] = 4;
+                j["tasks"].back()["repeatHours"] = t.repeat.hours;
+            }
+        }
         if (auto &draft = b.recovery)
             j["draft"] = {{"text", utf(draft->text)},
                           {"task", draft->task},

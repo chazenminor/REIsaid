@@ -53,8 +53,8 @@ int checks(W args) {
     {
         using namespace updates;
         check(parseVersion("memo-v5-snow")<updates::current && parseVersion("memo-v6")==parseVersion("memo-v6.0.0") &&
-            parseVersion("memo-v6.0.0")<updates::current && parseVersion("memo-v6.0.1")==updates::current &&
-            parseVersion("memo-v6.0.2")>updates::current && parseVersion("memo-v10-ice")>updates::current &&
+            parseVersion("memo-v6.0.1")<updates::current && parseVersion("memo-v6.1.0")==updates::current &&
+            parseVersion("memo-v6.1.1")>updates::current && parseVersion("memo-v10-ice")>updates::current &&
             !parseVersion("memo-v7/../") && !parseVersion("memo-v8.2.") && !parseVersion("memo-v1000"),
             "Memo update release ordering and tag validation");
         const string hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";

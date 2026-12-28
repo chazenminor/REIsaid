@@ -199,7 +199,7 @@ void preview() {
         snapshot(editor, "quick-note.png");
         setMode(true);
         setTime(schedule::shortcut(schedule::Tomorrow, time(nullptr)));
-        SetWindowTextW(item(Repeat),L"每天");
+        SetWindowTextW(item(Repeat), repeatLabel({.hours = 3}).c_str());
         snapshot(editor,"repeat.png");
         schedule::show(true);
         snapshot(editor,"schedule.png");

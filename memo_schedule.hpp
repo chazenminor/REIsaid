@@ -76,7 +76,7 @@ W problem(time_t t, time_t now) {
         return L"请输入有效时间（00:00–23:59）";
     if (t <= now)
         return L"时间已过，请选未来的时间";
-    if (parseRepeat(textOf(item(Repeat))) == -1 && weekday(selected).iso_encoding() > 5)
+    if (parseRepeat(textOf(item(Repeat))) == Recurrence{-1} && weekday(selected).iso_encoding() > 5)
         return L"工作日提醒请选择周一至周五";
     return {};
 }

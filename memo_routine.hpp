@@ -3,36 +3,55 @@
 #include "memo_journal.hpp"
 
 namespace memo {
-int parseRepeat(W value) {
+optional<Recurrence> parseRepeat(W value) {
     value = trim(value);
     if (value == L"不重复")
-        return 0;
+        return Recurrence{};
     if (value == L"每天")
-        return 1;
+        return Recurrence{1};
     if (value == L"每周")
-        return 7;
+        return Recurrence{7};
     if (value == L"工作日")
-        return -1;
-    if (value.starts_with(L"每 ") && value.ends_with(L" 天"))
-        value = trim(value.substr(2, value.size() - 4));
+        return Recurrence{-1};
+    if (value == L"每小时" || value == L"每个小时")
+        return Recurrence{.hours = 1};
+    bool hourly = value.ends_with(L"小时") || value.ends_with(L"h") || value.ends_with(L"H");
+    if (hourly || value.ends_with(L"天")) {
+        value = trim(value.substr(0, value.size() - (value.ends_with(L"小时") ? 2 : 1)));
+        if (hourly && value.ends_with(L"个"))
+            value = trim(value.substr(0, value.size() - 1));
+        if (value.starts_with(L"每"))
+            value = trim(value.substr(value.starts_with(L"每隔") ? 2 : 1));
+    }
     if (value.empty() || value.size() > 3 || value.find_first_not_of(L"0123456789") != W::npos)
-        return -2;
+        return nullopt;
     int n = _wtoi(value.c_str());
-    return n > 0 && n <= 365 ? n : -2;
+    Recurrence rule = hourly ? Recurrence{.hours = n} : Recurrence{n};
+    if (!n || !rule.valid())
+        return nullopt;
+    return rule;
 }
-// Keep the original local wall time across snoozes and DST. Jump over missed periods, not one popup per day.
+// Skip missed periods. Calendar rules keep local wall time, hourly rules count elapsed seconds.
 time_t nextOccurrence(const Task &task, time_t now) {
     using namespace std::chrono;
     if (!task.repeat || !task.due)
         return 0;
-    auto base = localTime(task.scheduled ? task.scheduled : task.due);
+    time_t anchor = task.scheduled ? task.scheduled : task.due;
+    if (task.repeat.hours) {
+        // Advance from the scheduled instant even after snoozing or missing multiple periods.
+        time_t interval = time_t(task.repeat.hours) * 3600;
+        time_t periods = now < anchor ? 1 : (now - anchor) / interval + 1;
+        auto candidate = anchor + periods * interval;
+        return localTime(candidate).wYear ? candidate : 0;
+    }
+    auto base = localTime(anchor);
     auto civil = [](SYSTEMTIME d) -> sys_days { return year(d.wYear) / month(d.wMonth) / day(d.wDay); };
     auto date = civil(base);
-    auto step = days{max(1, task.repeat)};
+    auto step = days{max(1, task.repeat.days)};
     auto elapsed = civil(localTime(now)) - date;
     date += step * max<days::rep>(1, elapsed / step);
     for (int i = 0; i < 8; ++i, date += step) {
-        if (task.repeat == -1 && weekday(date).iso_encoding() > 5)
+        if (task.repeat.days == -1 && weekday(date).iso_encoding() > 5)
             continue;
         auto ymd = year_month_day(date);
         base.wYear = WORD(int(ymd.year()));
