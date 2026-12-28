@@ -53,6 +53,7 @@ float motion(HWND h) {
 }
 } // namespace memo
 #include "memo_theme.hpp"
+#include "memo_schedule.hpp"
 namespace memo {
 void layout(HWND h) {
     auto &state = surfaceOf(h);
@@ -67,7 +68,7 @@ void layout(HWND h) {
     }
     auto move = [&](int id, int x, int y, int w, int b) {
         auto c = GetDlgItem(h, id);
-        if (HFONT(SendMessageW(c, WM_GETFONT, 0, 0)) != font)
+        if (id < schedule::Cancel && HFONT(SendMessageW(c, WM_GETFONT, 0, 0)) != font)
             SendMessageW(c, WM_SETFONT, WPARAM(font), FALSE);
         // Keep the live edit, selection, visibility flags and reminder notifications intact.
         if (state.folded)
@@ -108,7 +109,8 @@ void layout(HWND h) {
         move(Mode, 20, 101, 112, 32);
         move(Input, 34, 158, 340 + x, (taskMode ? 64 : 132) + y);
         move(Alarm, 334 + x, 239 + y, 42, 32);
-        move(Date, 109, 241 + y, 211 + x, 28);
+        move(Date, 103, 237 + y, 223 + x, 36);
+        schedule::layout(move);
         move(Repeat, 118, 288 + y, 208 + x, 24);
         move(Choices, 335 + x, 285 + y, 30, 28);
         move(Submit, 245 + x, 342 + y, 145, 40);

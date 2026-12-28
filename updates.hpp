@@ -3,7 +3,7 @@
 namespace updates {
 constexpr UINT finished = WM_APP + 85;
 enum Choice { Check = 450, Auto, Notes };
-constexpr int current = 6000000; // release major * 1,000,000 + minor * 1,000 + patch
+constexpr int current = 6000001; // release major * 1,000,000 + minor * 1,000 + patch
 constexpr auto zipName = "REIsaid-Memo-win64.zip";
 constexpr auto repo = "https://github.com/chazenminor/REIsaid/releases/";
 struct Release {

@@ -198,9 +198,18 @@ void preview() {
         SetWindowTextW(item(Input), L"会前把修改稿发给大家");
         snapshot(editor, "quick-note.png");
         setMode(true);
-        setTime(sampleTime+3600);
+        setTime(schedule::shortcut(schedule::Tomorrow, time(nullptr)));
         SetWindowTextW(item(Repeat),L"每天");
         snapshot(editor,"repeat.png");
+        schedule::show(true);
+        snapshot(editor,"schedule.png");
+        book.composer={376,374}; layout(editor);
+        snapshot(editor,"schedule-small.png");
+        SetWindowTextW(item(schedule::Hour),L"25");
+        snapshot(editor,"schedule-error.png");
+        book.composer={408,398}; layout(editor);
+        schedule::show(false);
+        ShowWindow(editor, SW_HIDE);
         for(HWND h:{board,editor}){
             surfaceOf(h).folded=true;layout(h);
             snapshot(h,h==board?"board-strip.png":"task-strip.png");

@@ -52,8 +52,9 @@ int checks(W args) {
     };
     {
         using namespace updates;
-        check(parseVersion("memo-v5-snow")<updates::current && parseVersion("memo-v6")==updates::current &&
-            parseVersion("memo-v6.0.1")>updates::current && parseVersion("memo-v10-ice")>updates::current &&
+        check(parseVersion("memo-v5-snow")<updates::current && parseVersion("memo-v6")==parseVersion("memo-v6.0.0") &&
+            parseVersion("memo-v6.0.0")<updates::current && parseVersion("memo-v6.0.1")==updates::current &&
+            parseVersion("memo-v6.0.2")>updates::current && parseVersion("memo-v10-ice")>updates::current &&
             !parseVersion("memo-v7/../") && !parseVersion("memo-v8.2.") && !parseVersion("memo-v1000"),
             "Memo update release ordering and tag validation");
         const string hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -596,13 +597,16 @@ int checks(W args) {
             SendMessageW(item(Alarm),BM_CLICK,0,0);
             compose(true);
             check(!alarmOn && chosenTime()==0, "Memo retains time-only draft on reopen");
-            auto future = localTime(now + 3600);
             SendMessageW(item(Alarm),BM_CLICK,0,0);
-            DateTime_SetSystemtime(item(Date), GDT_VALID, &future);
+            SendMessageW(item(Date), BM_CLICK, 0, 0);
+            SendMessageW(item(schedule::HourLater), BM_CLICK, 0, 0);
+            auto pickedDue = schedule::candidate();
+            SendMessageW(item(schedule::Apply), BM_CLICK, 0, 0);
             SetWindowTextW(item(Input), L"复查");
             SendMessageW(item(Submit), BM_CLICK, 0, 0);
             check(book.tasks.size() == 1 && book.tasks.front().due > now, "Memo creates timed task");
             if (!book.tasks.empty()) {
+                check(readBook().tasks[0].due == pickedDue, "Memo chosen time survives saving and reloading");
                 check(readBook().tasks[0].createdDay == dayOf(time(nullptr)), "Memo creation date survives submission");
                 check(pendingCount() == 1 && !IsWindowVisible(alert), "Memo pending badge before deadline");
                 quickNote();

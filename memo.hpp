@@ -407,6 +407,8 @@ void updateTasks(int index) {
 #include "memo_extras.hpp"
 namespace memo {
 void syncAlarm() {
+    if (schedule::open)
+        return;
     ShowWindow(item(Date), taskMode && alarmOn ? SW_SHOWNA : SW_HIDE);
     for (auto id : {Repeat, Choices})
         ShowWindow(item(id), taskMode && alarmOn ? SW_SHOWNA : SW_HIDE);
@@ -426,15 +428,14 @@ void setMode(bool task) {
     InvalidateRect(editor, nullptr, FALSE);
 }
 time_t chosenTime() {
-    SYSTEMTIME d{};
-    auto result = DateTime_GetSystemtime(item(Date), &d);
-    if (!alarmOn || result == GDT_NONE)
-        return 0;
-    return result == GDT_VALID ? minute(d) : -1;
+    return alarmOn ? schedule::due : 0;
 }
 void setTime(time_t due) {
-    auto d = localTime(due ? due : time(nullptr) + 1800);
-    DateTime_SetSystemtime(item(Date), GDT_VALID, &d);
+    bool follow = schedule::open && schedule::candidate() == schedule::due;
+    schedule::due = (due ? due : time(nullptr) + 1800) / 60 * 60;
+    SetWindowTextW(item(Date), stamp(schedule::due).c_str());
+    if (follow)
+        schedule::fill(schedule::due);
     alarmOn = due != 0;
     syncAlarm();
 }
@@ -452,6 +453,10 @@ void compose(bool task, int index = -1, const Draft *restore = nullptr) {
         return;
     }
     fold(editor, false);
+    if (schedule::open) {
+        SetForegroundWindow(editor);
+        return;
+    }
     if (!IsWindowVisible(editor) || (!hasDraft() && !book.recovery)) {
         editing = index;
         setTime(index < 0 ? time(nullptr) + 1800 : book.tasks[index].due);
@@ -501,6 +506,8 @@ bool closeEditor() {
     if (!IsWindowVisible(editor))
         return true;
     fold(editor, false);
+    if (schedule::open)
+        schedule::show(false);
     if (hasDraft() &&
         MessageBoxW(editor, L"放弃这次未保存的输入？", L"零语 Memo", MB_YESNO | MB_DEFBUTTON2) != IDYES)
         return false;
@@ -701,6 +708,10 @@ void paint(HWND h, HDC dc) {
             g.box(46, 33, 56 * phase, 2, 1, 0x9dbfec);
             return;
         }
+        if (h == editor && schedule::open) {
+            schedule::paint(g);
+            return;
+        }
         skin::sky(g, a.w, h == alert && ringing >= 0 ? dayOf(book.tasks[ringing].due) : W{});
         W title = h == board     ? (reviewing     ? L"睡前回顾"
                                     : searching   ? L"记忆档案"
@@ -800,7 +811,9 @@ void paint(HWND h, HDC dc) {
                     float cy = 255 + y + k * 44;
                     skin::icon(g, k ? Repeat : Date, 41, cy, skin::cobalt);
                     g.text(k ? L"重复" : L"提醒", 58, cy - 11, 44, 14, ink, true);
-                    bool focus = GetFocus() == item(k ? Repeat : Date);
+                    if (!k && alarmOn)
+                        continue;
+                    bool focus = GetFocus() == item(Repeat);
                     g.box(104, cy - 17, (k ? 264 : 221) + x, 34, 10, skin::frost, 1,
                           focus ? 0x89aee0 : 0xdceafb);
                     if (!alarmOn)
@@ -880,7 +893,10 @@ void draw(const DRAWITEMSTRUCT &d) {
             g.text(status, 40, 24, w - 52, 12.5f, late ? skin::rose : t.done ? skin::teal : muted);
             return;
         }
-        skin::button(g, d, w, b);
+        if (d.CtlID == Date || (d.CtlID >= schedule::Cancel && d.CtlID <= schedule::Apply))
+            schedule::button(g, d, w, b);
+        else
+            skin::button(g, d, w, b);
     });
     RestoreDC(d.hDC, n);
 }
@@ -907,34 +923,16 @@ void repeatMenu() {
         }
     }
 }
-// The system picker keeps native calendar, locale and field editing while active.
-LRESULT CALLBACK dateProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
-    if ((m == WM_PAINT || m == WM_PRINTCLIENT) && GetFocus() != h && !DateTime_GetMonthCal(h)) {
-        PAINTSTRUCT ps{};
-        HDC dc = m == WM_PAINT ? BeginPaint(h, &ps) : HDC(w);
-        RECT r{};
-        GetClientRect(h, &r);
-        glassDC(dc, r, GetDpiForWindow(h), [&](Glass &g) {
-            g.d->Clear(ColorF(skin::frost));
-            skin::typography(g);
-            float x = dip(h, r.right) - 14;
-            g.text(stamp(chosenTime()), 9, 3, x - 12, 14, ink, true);
-            g.stroke(x - 4, 12, x, 16, skin::cobalt, 1.6f);
-            g.stroke(x, 16, x + 4, 12, skin::cobalt, 1.6f);
-        });
-        if (m == WM_PAINT)
-            EndPaint(h, &ps);
-        return 0;
-    }
-    auto result = DefSubclassProc(h, m, w, l);
-    if (m == WM_KILLFOCUS || m == WM_SETFOCUS || m == DTM_SETSYSTEMTIME) {
-        InvalidateRect(h, nullptr, FALSE);
-        InvalidateRect(editor, nullptr, FALSE);
-    }
-    return result;
-}
 void command(int id, int event) {
+    if (id >= schedule::Cancel && id <= schedule::Apply) {
+        schedule::command(id, event);
+        return;
+    }
     switch (id) {
+    case Date:
+        if (taskMode && alarmOn && !schedule::open)
+            schedule::show(true);
+        break;
     case Talk:
         talk(0);
         break;
@@ -1111,11 +1109,6 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         break;
-    case WM_NOTIFY:
-        if (h == editor && ((NMHDR *)l)->idFrom == Date && ((NMHDR *)l)->code == DTN_CLOSEUP) {
-            InvalidateRect(item(Date), nullptr, FALSE);
-        }
-        break;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
@@ -1131,7 +1124,8 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
         SetTextColor(HDC(w), RGB(32, 57, 86));
-        if (h == editor && HWND(l) == item(Repeat)) {
+        if (h == editor && (HWND(l) == item(Repeat) || HWND(l) == item(schedule::Hour) ||
+                            HWND(l) == item(schedule::Minute))) {
             SetBkColor(HDC(w), RGB(234, 244, 255));
             SetDCBrushColor(HDC(w), RGB(234, 244, 255));
             return LRESULT(GetStockObject(DC_BRUSH));
@@ -1195,7 +1189,12 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 InvalidateRect(board, nullptr, FALSE);
                 InvalidateRect(bar, nullptr, FALSE);
             }
+            if (schedule::open && today != todayKey)
+                schedule::calendar();
+            else if (schedule::open && IsWindowEnabled(item(schedule::Apply)) && schedule::candidate() <= now)
+                schedule::refresh();
             if (today != todayKey) {
+                InvalidateRect(item(Date), nullptr, FALSE);
                 if (historyOpen)
                     loadDay(journalDay == todayKey ? today : journalDay);
                 todayKey = today;
@@ -1240,6 +1239,12 @@ bool key(MSG &msg) {
             SendMessageW(root, WM_CLOSE, 0, 0);
         return true;
     }
+    if (root == editor && schedule::open)
+        return schedule::key(msg);
+    if (msg.hwnd == item(Date) && (msg.wParam == VK_F4 || msg.wParam == VK_DOWN || msg.wParam == VK_RETURN)) {
+        schedule::show(true);
+        return true;
+    }
     if (msg.hwnd == item(Repeat) && (msg.wParam == VK_F4 || msg.wParam == VK_DOWN)) {
         repeatMenu();
         return true;
@@ -1256,7 +1261,7 @@ bool key(MSG &msg) {
         SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
     else if (ctrl && msg.wParam == VK_RETURN && root == editor)
         submit();
-    else if (msg.wParam == VK_ESCAPE && !DateTime_GetMonthCal(item(Date)))
+    else if (msg.wParam == VK_ESCAPE)
         SendMessageW(root, WM_CLOSE, 0, 0);
     else if (msg.wParam == VK_TAB)
         return IsDialogMessageW(root, &msg);
@@ -1329,11 +1334,12 @@ bool createWindows() {
     add(editor, Hide, L"×");
     add(editor, Fold, L"收起为悬浮条");
     add(editor, Alarm, L"关闭提醒");
-    add(editor, Date, L"", DATETIMEPICK_CLASSW, DTS_SHORTDATEFORMAT);
+    add(editor, Date, L"选择提醒时间");
     add(editor, Repeat, L"", L"EDIT", ES_AUTOHSCROLL);
     add(editor, Choices, L"选择重复周期");
     SendMessageW(item(Repeat), EM_SETLIMITTEXT, 12, 0);
     add(editor, Submit, L"追加到便签");
+    schedule::create(add);
     add(alert, Later, L"10 分钟后提醒");
     add(alert, ViewTask, L"查看");
     add(alert, Ack, L"知道了");
@@ -1345,8 +1351,6 @@ bool createWindows() {
         SetWindowSubclass(item(id), skin::scrollWhenNeeded, 1, 0);
     SendMessageW(item(Note), EM_SETLIMITTEXT, 0, 0);
     SendMessageW(item(Input), EM_SETLIMITTEXT, 0, 0);
-    SetWindowSubclass(item(Date), dateProc, 1, 0);
-    DateTime_SetFormat(item(Date), L"yyyy-MM-dd   HH:mm");
     changing = true;
     SetWindowTextW(item(Note), book.note.c_str());
     changing = false;

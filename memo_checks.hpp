@@ -5,6 +5,14 @@ template <typename Check> void checkRoutines(Check check) {
     auto at = [](int y, int m, int d, int h = 9, int min = 0) {
         return minute({WORD(y), WORD(m), 0, WORD(d), WORD(h), WORD(min), 0, 0});
     };
+    auto midnight = at(2027, 12, 31, 23, 55);
+    check(schedule::shortcut(schedule::Ten, midnight) == at(2028, 1, 1, 0, 5) &&
+              schedule::shortcut(schedule::Half, midnight) == at(2028, 1, 1, 0, 25) &&
+              schedule::shortcut(schedule::Tomorrow, midnight) == at(2028, 1, 1, 9),
+          "Memo shortcuts cross midnight and year boundaries");
+    check(schedule::shortcut(schedule::Tomorrow, at(2028, 2, 28)) == at(2028, 2, 29) &&
+              schedule::dateLabel(at(2028, 3, 1), at(2028, 2, 28)).starts_with(L"后天"),
+          "Memo leap day shortcuts and relative labels");
     auto friday = at(2026, 12, 25);
     Task t{L"记录进度", friday};
     t.repeat = -1;
@@ -110,6 +118,70 @@ template <typename Check> void checkRoutines(Check check) {
     placeBar();
     updateTasks(-1);
     compose(true);
+    auto click = [](int id) { SendMessageW(item(id), BM_CLICK, 0, 0); };
+    auto press = [](WPARAM k) {
+        MSG msg{};
+        msg.hwnd = GetFocus();
+        msg.message = WM_KEYDOWN;
+        msg.wParam = k;
+        return memo::key(msg);
+    };
+    auto original = chosenTime();
+    click(Date);
+    check(schedule::open && IsWindowVisible(item(schedule::Hour)) && !IsWindowVisible(item(Input)) &&
+              !IsWindowVisible(item(Submit)), "Memo picker stays in the editor and hides task controls");
+    click(schedule::Tomorrow);
+    auto tomorrow = schedule::shortcut(schedule::Tomorrow, time(nullptr));
+    check(schedule::candidate() == tomorrow && chosenTime() == original && !hasDraft(),
+          "Memo picker previews without mutating the draft");
+    check(press(VK_ESCAPE) && !schedule::open && chosenTime() == original && GetFocus() == item(Date) &&
+              IsWindowVisible(item(Input)), "Memo Esc cancels just the picker and restores focus");
+    check(press(VK_F4) && schedule::open, "Memo opens the time picker with F4");
+    click(schedule::Tomorrow);
+    auto selected = schedule::selected;
+    auto start = schedule::first;
+    click(schedule::Next);
+    check(schedule::first > start && schedule::selected == selected && schedule::candidate() == tomorrow,
+          "Memo browsing months preserves chosen time");
+    click(schedule::Previous);
+    check(schedule::first == start, "Memo month navigation returns to the same calendar");
+    auto index = int((selected - schedule::cell(0)).count());
+    click(schedule::FirstDay + index);
+    check(press(VK_RIGHT) && schedule::selected == selected + std::chrono::days(1) &&
+              press(VK_LEFT) && schedule::selected == selected, "Memo arrow keys move the selected day");
+    check(press('1') && GetFocus() == item(schedule::Hour), "Memo typing on calendar starts hour entry");
+    for (auto digit : W(L"837"))
+        SendMessageW(GetFocus(), WM_CHAR, digit, 0);
+    check(schedule::candidate() == schedule::at(selected, 18, 37) && GetFocus() == item(schedule::Minute),
+          "Memo four-digit keyboard entry advances to minutes");
+    click(schedule::LastQuarter);
+    click(schedule::MinuteUp);
+    SendMessageW(item(schedule::Hour), WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+    check(schedule::candidate() == schedule::at(selected, 17, 46),
+          "Memo quarter hours, step buttons and mouse wheel");
+    SetWindowTextW(item(schedule::Minute), L"60");
+    check(!IsWindowEnabled(item(schedule::Apply)) && press(VK_RETURN) && schedule::open &&
+              chosenTime() == original, "Memo invalid minutes cannot be accepted by Enter");
+    SetWindowTextW(item(schedule::Minute), L"05");
+    SetWindowTextW(item(schedule::Hour), L"24");
+    check(!IsWindowEnabled(item(schedule::Apply)), "Memo rejects hour 24");
+    schedule::fill(time(nullptr) - 3600);
+    check(!IsWindowEnabled(item(schedule::Apply)), "Memo picker blocks elapsed times");
+    click(schedule::Tomorrow);
+    auto alternative = schedule::candidate();
+    setTime(original + 60);
+    check(schedule::candidate() == alternative, "Memo pending time edit survives a concurrent reschedule");
+    click(schedule::Cancel);
+    check(chosenTime() == original + 60, "Memo cancelling reveals the current reminder after rescheduling");
+    setTime(original);
+    SetWindowTextW(item(Repeat), L"工作日");
+    click(Date);
+    auto saturday = selected + std::chrono::days((13 - std::chrono::weekday(selected).iso_encoding()) % 7);
+    schedule::choose(saturday);
+    check(!IsWindowEnabled(item(schedule::Apply)), "Memo weekday picker rejects Saturday");
+    schedule::choose(saturday + std::chrono::days(2));
+    check(IsWindowEnabled(item(schedule::Apply)), "Memo weekday picker accepts Monday");
+    click(schedule::Cancel);
     SetWindowTextW(item(Repeat), L"3");
     check(hasDraft() && checkpoint() && readBook().recovery->repeatText == L"3",
           "Memo logoff protects repeat-only drafts");
@@ -129,8 +201,11 @@ template <typename Check> void checkRoutines(Check check) {
         book.tasks[0].due = time(nullptr) - 1;
         updateTasks(0);
         check(textOf(item(Ack)) == L"跳过本次", "Memo recurring reminder explains its skip button");
+        click(Date);
         changeTask(Finish);
         auto next = book.tasks[0].due;
+        check(schedule::open && schedule::candidate() == next, "Memo unchanged picker follows recurring rollover");
+        click(schedule::Cancel);
         check(next > time(nullptr) && chosenTime() == next && !book.tasks[0].done,
               "Memo renewal updates a concurrently open editor");
         submit();
@@ -223,7 +298,28 @@ template <typename Check> void checkRoutines(Check check) {
           "Memo hotkey restores selected draft text");
     SendMessageW(item(Mode), BM_CLICK, 0, 0);
     SetWindowTextW(item(Repeat), L"17");
+    click(Date);
+    auto normal = book.composer;
+    book.composer = {376, 374};
+    position(editor, {0, 0}, true);
+    check(bounds(item(schedule::FirstDay + 6)).right < bounds(item(schedule::Hour)).left &&
+              bounds(item(schedule::Hour)).right < bounds(item(schedule::Minute)).left &&
+              bounds(item(schedule::LastQuarter)).bottom < bounds(item(schedule::Apply)).top &&
+              bounds(item(schedule::LastDay)).bottom < bounds(item(schedule::Apply)).top,
+          "Memo picker controls stay separate at the minimum editor size");
+    book.composer = normal;
+    position(editor, {0, 0}, true);
+    click(schedule::Tomorrow);
+    click(schedule::Quarter + 2);
+    auto picked = schedule::candidate();
+    fold(editor, true);
+    fold(editor, false);
+    check(schedule::open && schedule::candidate() == picked && textOf(item(Input)) == L"草稿 ABC",
+          "Memo picker survives folding without losing time or title");
+    click(schedule::Apply);
     auto due = chosenTime();
+    check(!schedule::open && due == picked && textOf(item(Repeat)) == L"17",
+          "Memo applying a time preserves the draft recurrence");
     SendMessageW(item(Alarm), BM_CLICK, 0, 0);
     check(!chosenTime() && !IsWindowVisible(item(Repeat)) && !IsWindowVisible(item(Date)),
           "Memo alarm switch disables both fields");

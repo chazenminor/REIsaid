@@ -5,7 +5,7 @@ $out='build\installer-test-'+[guid]::NewGuid().ToString('N')
 & .\build.ps1 -OutDir $out -InstallerTest
 $bin=(Get-ChildItem .tools -Filter clang++.exe -Recurse | Select-Object -First 1).DirectoryName
 $work=(Resolve-Path $out).Path
-$resource=(Get-Content portraits.rc -Raw).Replace('6.0.0','6.0.1').Replace('6,0,0,0','6,0,1,0')
+$resource=(Get-Content portraits.rc -Raw).Replace('6.0.1','6.0.2').Replace('6,0,1,0','6,0,2,0')
 Set-Content -LiteralPath "$work\fixture.rc" -Value $resource -Encoding ASCII
 & "$bin\x86_64-w64-mingw32-windres.exe" -i "$work\fixture.rc" -o "$work\fixture.o" -O coff
 if($LASTEXITCODE){throw 'resources'}
@@ -45,6 +45,14 @@ foreach ($case in @('bad','cancel','accept','rollback')) {
     if((Get-FileHash -LiteralPath $dest).Hash -ne $expected){throw "wrong exe $case"}
     if((Get-Content -LiteralPath "$dir\REI-lines.txt") -ne 'preserve'){throw 'custom file changed'}
     if($case -eq 'accept' -and (!(Test-Path "$dir\installed.txt") -or (Get-FileHash "$dir\REIsaid.previous.bak").Hash -ne $parentHash)){throw 'restart or backup failed'}
-    if($fail -and !(Test-Path "$dir\rolled-back.txt")){throw 'rollback failed'}
+    if ($fail) {
+        $marker=Join-Path $dir.FullName 'rolled-back.txt'
+        while (!(Test-Path -LiteralPath $marker) -and (Get-Date) -lt $end) {
+            Start-Sleep -Milliseconds 100
+        }
+        if (!(Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw) -ne 'OK') {
+            throw 'rollback failed'
+        }
+    }
     "PASS $case"
 }

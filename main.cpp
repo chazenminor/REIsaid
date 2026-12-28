@@ -833,6 +833,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     W args = trim(cmd);
+#ifdef REISAID_INSTALLER_TEST
+    // The restored fixture must not contact the user's running Memo instance.
+    if (args == L"--update-failed") {
+        ofstream("rolled-back.txt") << "OK";
+        return 0;
+    }
+#endif
     bool test = args.starts_with(L"--test");
     if (!test) {
         HANDLE instance = CreateMutexW(nullptr, FALSE, L"Local\\REIsaid.Memo.v1");
@@ -923,12 +930,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     if (args == L"--testupdate" || args==L"--testupdate-page") return updates::probe(args==L"--testupdate-page");
 #ifdef REISAID_INSTALLER_TEST
     // Compile only for the isolated installer integration fixture.
-    if(args==L"--update-failed"){ofstream("rolled-back.txt")<<"OK";return 0;}
     if(args.starts_with(L"--testinstall-")){
         try {
             ifstream f("fixture.zip",ios::binary);
             string data(istreambuf_iterator<char>(f),{});
-            updates::Release r{"memo-v6.0.1",updates::checksum(data),6000001,data.size()};
+            updates::Release r{"memo-v6.0.2",updates::checksum(data),6000002,data.size()};
             if(args==L"--testinstall-bad") r.sha=string(64,'0');
             auto staged=updates::prepare(r,data);
             if(args==L"--testinstall-accept" && !staged.signal(L"install"))return 2;
